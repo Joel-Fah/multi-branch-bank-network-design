@@ -1,42 +1,344 @@
 # Design decisions
 
-Format for every entry: **what was decided**, **what the alternatives were**,
-and **why this one won**. A decision without a justification is worth no marks.
+Every decision below uses the same three headings:
 
-## D-01 — Address block: 172.16.0.0/22
+- **What we chose**
+- **Other options we considered**
+- **Why we chose this**
 
-> Placeholder.
+A decision without a justification is worth no marks, so nothing goes in here
+without the third part filled in. Items marked **TO DISCUSS** are not decided
+yet — I need to settle them before the layer that depends on them gets built.
 
-## D-02 — WAN topology: hub-and-spoke with HQ as hub
+---
 
-> Placeholder. Alternatives: full mesh, partial mesh.
+## D-01 — Address range: 172.16.0.0/22 for the whole bank
 
-## D-03 — Inter-site security: GRE over IPsec (fallback plain IPsec)
+**What we chose**
 
-> Placeholder. Why GRE: IPsec alone does not carry multicast, so a dynamic
-> routing protocol cannot run across it.
+We keep one private block, 172.16.0.0/22, and cut every subnet in the bank out
+of it.
 
-## D-04 — HQ redundancy: 2 edge routers, 2 cores, EtherChannel, HSRP, Rapid PVST+
+**Other options we considered**
 
-> Placeholder. Note the alignment of the STP root with the HSRP active device.
+- 192.168.x.x — the range everyone knows from home networks.
+- 10.x.x.x — the big private block.
+- Giving every subnet its own full /24.
 
-## D-05 — DHCP: server-based at HQ, router pools at branches
+**Why we chose this**
 
-> Placeholder.
+The main reason for 172.16 instead of 192.168 is overlap. Almost every home
+router hands out 192.168.0.x or 192.168.1.x. If an employee works from home and
+connects over the VPN, and their home LAN uses the same addresses as one of our
+bank subnets, their PC cannot tell the two apart. It will send traffic meant
+for the bank to its own home network, and the VPN breaks for that user. Picking
+172.16 makes that collision very unlikely, because hardly any home router uses
+it.
 
-## D-06 — DMZ and NAT for the public web server
+10.x.x.x would also have avoided the overlap, and it is what a large real bank
+would probably use. We did not pick it because it is far bigger than we need —
+a /22 out of 172.16 already gives us room for a future branch, and a smaller
+block keeps the subnetting exercise readable.
 
-> Placeholder.
+We rejected one /24 per subnet for two reasons. First it wastes addresses:
+Bafoussam needs about 21 addresses and would be given 254, and a
+router-to-router link needs exactly 2 and would also be given 254. Second, and
+this matters more for the grade, it skips VLSM completely. Using a different
+mask per subnet, sized to what each one actually needs, is the whole point of
+this project.
 
-## D-07 — Remote connectivity
+Why /22 and not /23 or /24 is worked out in docs/01-addressing-plan.md, in the
+section "Does everything fit in a single /24?". The short version: the subnets
+add up to 288 addresses, which does not fit in a /24 (256), and a /23 would fit
+but leave no room to grow, while a /22 leaves a whole spare /24 for a future
+branch.
 
-> Placeholder. Baseline SSH + management VLAN; teleworker VPN TO BE DECIDED.
+---
+
+## D-02 — WAN topology: hub-and-spoke, with HQ as the hub
+
+**What we chose**
+
+Each branch has one link to HQ. Branches do not link directly to each other.
+HQ sits in the middle.
+
+**Other options we considered**
+
+- Full mesh: every site linked to every other site.
+- Partial mesh: some direct branch-to-branch links.
+
+**Why we chose this**
+
+Almost all the traffic goes from a branch to the central servers at HQ, because
+the banking application at Douala and Bafoussam is just a client of the servers
+in Yaoundé. The two branches have very little to say to each other directly, so
+a direct Douala–Bafoussam link would cost money and add configuration for
+almost no benefit.
+
+Hub-and-spoke is also simpler: with 3 sites a full mesh needs 3 links and 3
+tunnels, and if the bank opens a fourth branch it jumps to 6. Hub-and-spoke
+needs one new link per new branch, full stop.
+
+The honest downside is that HQ becomes a single point of failure for
+branch-to-branch traffic, and in fact for everything. That is exactly why we
+build redundancy into HQ itself — see D-04.
+
+---
+
+## D-03 — Inter-site security: GRE over IPsec, with plain IPsec as fallback
+
+**What we chose**
+
+Site-to-site tunnels from each branch to HQ, encrypted with IPsec. The plan is
+to run GRE inside IPsec and let OSPF run across the tunnel. If that turns out
+not to work in Packet Tracer, we fall back to plain IPsec with static routes.
+
+**Other options we considered**
+
+- Plain IPsec on its own, with static or floating static routes.
+- No encryption, just routing over the ISP (not acceptable for a bank).
+
+**Why we chose this**
+
+The requirement says inter-site communication must be secure, so some form of
+encryption is not optional. IPsec is the standard answer.
+
+The reason we want GRE on top is a limitation of IPsec itself: plain IPsec only
+carries normal unicast IP traffic. It does not carry multicast or broadcast.
+OSPF finds its neighbours by sending multicast hello packets, so OSPF simply
+cannot run across a plain IPsec tunnel — the hellos never arrive. GRE is a
+tunnel that will carry anything, including multicast, so the usual trick is to
+put the traffic in a GRE tunnel first and then encrypt the GRE with IPsec. Then
+OSPF works and routes are learned automatically.
+
+If GRE over IPsec proves awkward in Packet Tracer, plain IPsec plus static
+routes still meets the requirement. We lose automatic failover and have to
+write the routes by hand, which is why it is the fallback and not the plan.
+
+We will test this early, because it decides whether routing is dynamic or
+static everywhere else.
+
+---
+
+## D-04 — HQ redundancy: two edge routers, two cores, EtherChannel, HSRP, Rapid PVST+
+
+**What we chose**
+
+At HQ: two edge routers with one ISP link each, two core multilayer switches
+joined by an EtherChannel, HSRP giving each user VLAN a virtual gateway, Rapid
+PVST+ for spanning tree, and access switches with an uplink to each core.
+
+**Other options we considered**
+
+- One edge router and one core switch (much simpler, no redundancy).
+- Redundant hardware but no HSRP, with PCs pointing at one core's real IP.
+
+**Why we chose this**
+
+The requirement asks for redundancy at HQ, and redundancy only counts if there
+is no single component whose failure takes the site down. So we doubled the
+things that would hurt: the ISP link, the edge router, and the core switch.
+
+HSRP is the part that makes it useful to the PCs. A PC has one default gateway
+address and cannot be told "try the other one". HSRP lets the two core switches
+share one virtual IP: the PCs use that virtual address as their gateway, and
+whichever core is active answers for it. If the active core dies, the standby
+takes over the same virtual IP and the PCs never notice. This is also why the
+HQ user VLAN needs three addresses for routers and not one — see the sizing
+section in docs/01-addressing-plan.md.
+
+Two cores plus dual-uplinked access switches creates physical loops, so
+spanning tree has to be on. We chose Rapid PVST+ because it converges in a few
+seconds instead of the 30–50 seconds of classic STP, and because per-VLAN trees
+let us line things up properly.
+
+One detail that is easy to get wrong: the STP root and the HSRP active device
+should be the same switch. If HSRP is active on core 1 but spanning tree makes
+core 2 the root, traffic goes up to core 2, crosses the EtherChannel to core 1
+to be routed, and comes back. It still works, but every packet takes an extra
+hop for no reason. Aligning them keeps the path straight.
+
+The EtherChannel between the cores bundles several physical links into one
+logical link, so we get more bandwidth between the cores and spanning tree sees
+a single link instead of parallel ones it would have to block.
+
+---
+
+## D-05 — DHCP: a server at HQ, router pools at the branches
+
+**What we chose**
+
+HQ VLANs get their addresses from a dedicated DHCP server. Douala and
+Bafoussam get theirs from a pool configured on the local branch router.
+
+**Other options we considered**
+
+- One central DHCP server for all three sites, with ip helper-address at the
+  branches.
+- Router pools everywhere, no server at all.
+
+**Why we chose this**
+
+The requirement asks for automatic IP allocation, so DHCP of some kind is
+needed everywhere.
+
+At HQ a real server makes sense: the server is there anyway, it gives us one
+place to see all the leases, and it is what a real bank would do.
+
+For the branches we deliberately chose local pools instead of pointing them at
+the HQ server. If the WAN link to a branch goes down and that branch depends on
+HQ for DHCP, then any PC that reboots during the outage cannot get an address,
+so the branch staff lose their local network as well as their link to HQ. With
+a pool on the local router, the branch keeps working on its own LAN even while
+the tunnel is down. For a bank branch that still needs to run its local
+machines, that resilience is worth the small extra configuration.
+
+---
+
+## D-06 — Servers in their own VLAN, public web server in a DMZ, ACLs between
+
+**What we chose**
+
+The internal servers sit in a separate servers VLAN, not with the users. The
+public web server sits in a separate DMZ subnet with static NAT to a public
+address. Extended ACLs control who may reach what.
+
+**Other options we considered**
+
+- Putting the servers in the user VLAN.
+- Putting the public web server in the same VLAN as the internal servers.
+
+**Why we chose this**
+
+Keeping servers in their own VLAN means we can write rules about traffic going
+to them, because it has to cross a router interface where an ACL can sit. If
+the servers were in the user VLAN, PC-to-server traffic would be switched
+inside the VLAN and never pass an ACL at all, so we could not control it.
+
+The web server is different from the other servers because it is reached from
+the internet. That makes it the most likely machine to be attacked. Putting it
+in a DMZ means that if someone does break into it, they are in a separate
+subnet and still have to get through the firewall rules to reach the database
+and the internal servers. Static NAT gives it a fixed public address so outside
+users can always find it on the same IP.
+
+The ACLs are extended rather than standard because we need to filter on the
+service, not just the source. A branch PC should be able to reach the banking
+application's port on the server, and nothing else on that server. A standard
+ACL can only say "this source address", which is too blunt.
+
+---
+
+## D-07 — Remote connectivity: SSH-only management on a management VLAN
+
+**What we chose**
+
+All device management is over SSH, Telnet is disabled, and management
+interfaces live in their own management VLAN separate from user traffic.
+
+**Other options we considered**
+
+- Telnet (simpler, no crypto needed).
+- Managing devices from the user VLAN instead of a dedicated one.
+
+**Why we chose this**
+
+Telnet sends everything, including the password, as plain text. Anyone who can
+capture traffic on the path reads the enable password. For a bank that is not
+defensible, and SSH costs us nothing but a few extra commands (hostname,
+domain name, RSA key, `transport input ssh`).
+
+A separate management VLAN means normal users are not even on the same
+broadcast domain as the switch and router management addresses, so reaching the
+management plane requires crossing a router where we can filter it.
+
+**TO DISCUSS** — teleworker remote-access VPN. The requirement mentions secure
+remote connectivity, and I am not yet sure whether that means "administrators
+manage the kit securely" (which SSH plus the management VLAN already covers) or
+"an employee at home can connect into the bank network" (which needs a
+remote-access VPN on top). This is question 2 in docs/00-requirements.md. I
+need the lecturer's answer before the remote-access layer is built.
+
+---
 
 ## D-08 — Device models
 
-> Placeholder. 2911 routers (securityk9), 3650-24PS cores, 2960-24TT access,
-> Server-PT servers.
+**What we chose**
+
+- Cisco 2911 for all routers (edge and branch)
+- Cisco 2960-24TT for access switches
+- Server-PT for the servers
+
+**Other options we considered**
+
+- 1941 routers (fewer interfaces), ISR 4331 (newer).
+- 2950 access switches (older).
+
+**Why we chose this**
+
+The 2911 has three Gigabit interfaces, which is what we need at HQ where an
+edge router has to face the ISP and the internal network at the same time. It
+also supports the securityk9 licence that IPsec needs. The 1941 only has two
+Gigabit ports, which would have been tight.
+
+The 2960-24TT is the normal CCNA access switch: 24 FastEthernet ports for PCs
+plus two Gigabit uplinks, which is exactly the shape we want for an access
+switch that dual-uplinks to two cores.
+
+Note for the build: the 2911 needs the securityk9 licence enabled and a reload
+before any crypto or IPsec command is accepted. See the traps section in
+docs/03-implementation-log.md.
+
+---
+
+## D-09 — HQ core switches: 3560-24PS instead of 3650-24PS
+
+**What we chose**
+
+The two HQ core multilayer switches are Cisco 3560-24PS. This replaces an
+earlier draft that said 3650-24PS.
+
+**Other options we considered**
+
+- 3650-24PS, which was the original choice.
+
+**Why we chose this**
+
+The 3560-24PS is the standard multilayer switch at CCNA level and does
+everything this design asks of a core switch: inter-VLAN routing, HSRP,
+EtherChannel and Rapid PVST+. Nothing in our design needs anything the 3650
+offers beyond that.
+
+The practical reason for switching is Packet Tracer. The 3650 does not come
+with a power supply fitted, and it has to be added by hand in the Physical tab
+before the switch will even power on. That is an extra manual step on two
+devices, it is easy to forget, and it produces a confusing dead switch when you
+do forget it. The 3560 just works. Since the 3650 bought us nothing we needed,
+we dropped it.
+
+---
+
+## D-10 — How many PCs to actually place
+
+**TO DISCUSS.**
+
+The design is sized for the real numbers: 60 PCs at HQ, 30 at Douala, 20 at
+Bafoussam. What is not decided is whether we draw all 110 PCs in Packet Tracer
+or place a representative handful per VLAN (say 2–3) to keep the file readable.
+
+This is question 1 in docs/00-requirements.md, waiting on the lecturer.
+
+Either way it changes nothing about the addressing: the subnets are sized for
+the full count regardless, because the plan has to be correct for the real
+bank, not for the drawing. Placing fewer PCs is only a simplification of the
+diagram.
+
+---
 
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.
+> Fill this in as we hit them during the build. The first candidates are the
+> real database and the real banking application, which PT cannot run; we will
+> stand in for them with a generic server and a service that proves
+> reachability.

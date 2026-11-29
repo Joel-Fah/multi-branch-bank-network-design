@@ -3,6 +3,40 @@
 Dated journal. One entry per working session: what was done, why, what broke,
 and how it was fixed.
 
+## Traps to watch for
+
+Standing reference, not a dated entry. Things that have bitten us or are known
+to bite, kept at the top so they are easy to find during a build.
+
+- **Packet Tracer auto-fills the classful mask.** Type an address starting
+  172.16 into a device and PT fills the mask in as 255.255.0.0, because 172.16
+  is "class B" under the old classful rules. Our masks are /25, /26, /27, /28
+  and /30 — never /16. **Always overwrite the mask after typing the IP**, on
+  every PC, every switch SVI and every router interface. This one is silent:
+  the address looks right, and the subnet is simply wrong.
+- **2911 routers need the securityk9 licence before any crypto works.** IPsec,
+  ISAKMP and crypto map commands are rejected until the licence is enabled and
+  the router has been reloaded. Enable it and reload *before* starting the VPN
+  layer, otherwise the commands fail in a way that looks like a typo.
+- **The 3650 needs a power supply added by hand** in PT's Physical tab, or it
+  does not power on at all. This is one of the reasons we moved the HQ cores to
+  the 3560-24PS (see D-09 in docs/02-design-decisions.md). Noted here in case
+  we ever put a 3650 in the file.
+- **First launch of PT on Linux must be from a terminal** so the EULA prompt
+  can be accepted. Launching from the desktop icon before that has been done
+  once can fail without a clear message.
+- **`pt_screenshot` ignores an absolute `output_dir`** and appends a second
+  `.png`. It writes into `~/PacketTracerMCP/<flattened-path>/` instead. Move
+  the file into `screenshots/` by hand afterwards. (Found 2026-11-29.)
+- **`claude mcp list` saying "Connected" does not mean PT is reachable.** It
+  only proves the MCP server process starts. Use `pt_bridge_status` for the
+  real answer. (Found 2026-11-29.)
+- **The MCP extension menu entry is "MCP Control Center", not "MCP BUILDER"**
+  as the bundled skill docs claim, and `~/pt/extensions/` stays empty even
+  after a successful install. (Found 2026-11-29.)
+
+---
+
 ## 2026-11-29 — Environment and tooling setup
 
 ### Environment

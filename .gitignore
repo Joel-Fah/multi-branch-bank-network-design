@@ -15,7 +15,10 @@ scratch/*
 !scratch/.gitkeep
 
 # Keep the empty structural folders so a fresh clone has the layout
-!configs/.gitkeep
+# configs/planned/ = config scripts written BEFORE applying
+# configs/backup/  = running-configs saved AFTER each layer
+!configs/planned/.gitkeep
+!configs/backup/.gitkeep
 !pkt/.gitkeep
 !screenshots/.gitkeep
 

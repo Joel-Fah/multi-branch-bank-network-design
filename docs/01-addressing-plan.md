@@ -10,6 +10,83 @@
 Private block allocated to the bank: **172.16.0.0/22**
 (= 172.16.0.0 – 172.16.3.255, four /24s worth of space.)
 
+## Why not one /24 per subnet?
+
+The easy thing would be to give every subnet its own /24: 172.16.0.0/24 for HQ
+users, 172.16.1.0/24 for Douala users, and so on. We did not do that, for two
+reasons.
+
+The first is waste. A /24 has 254 usable addresses. Bafoussam needs about 21.
+That means 233 addresses sitting unused in that one subnet. It gets sillier on
+the router-to-router links: a link between two routers has exactly two ends, so
+it needs 2 addresses, and giving it a /24 wastes 252.
+
+The second reason matters more for this project. Giving everything the same
+mask is not VLSM — it is the opposite of it. VLSM means Variable Length Subnet
+Mask: the mask changes from subnet to subnet depending on how many hosts that
+subnet really has. Sizing each subnet to its real need is the skill this
+project is about, so using /24 everywhere would skip the whole exercise.
+
+## Does everything fit in a single /24?
+
+Before choosing a /22 I checked whether a single /24 would have been enough. A
+/24 is 256 addresses in total. Here is what we actually need, counting the
+whole size of each subnet (not just the usable addresses, because the network
+and broadcast addresses are consumed too):
+
+| Subnet | Size |
+|---|---|
+| HQ users (/25) | 128 |
+| Douala users (/26) | 64 |
+| Bafoussam users (/27) | 32 |
+| **Users subtotal** | **224** |
+| HQ servers (/28) | 16 |
+| Management × 3 sites (/28 each) | 48 |
+| **Total** | **288** |
+
+288 > 256, so it does not fit. The user VLANs alone already eat 224 of the 256,
+which leaves only 32 addresses for the servers, all three management VLANs, the
+DMZ, every router-to-router link and every loopback. (And 288 is before the DMZ
+/29 and the infrastructure links, so the real total is higher still — the
+answer only gets more "no".)
+
+So a /24 is out. The next size up is a /23, which is 512 addresses. That does
+fit 288 with room left over, but it leaves no space for a whole new site, and
+the bank may open another branch. A /22 is 1024 addresses: it holds everything
+comfortably and still leaves a complete spare /24 (172.16.3.0/24) for a future
+branch, without having to renumber anything we have already built.
+
+That is why the block is 172.16.0.0/22.
+
+## CIDR vs classful addressing
+
+It is worth being clear about this, because the old "class A / class B / class
+C" idea still gets taught and it causes confusion with what we are doing here.
+
+In the original design of the internet, the first bits of an address decided
+the mask for you. An address starting 192.168 was "class C" and automatically
+had a /24 mask; 172.16 was "class B" and automatically had a /16. You did not
+choose — the class chose for you. That is called classful addressing.
+
+It was replaced by CIDR (Classless Inter-Domain Routing) in 1993, because
+classful addressing wasted enormous amounts of space: an organisation that
+needed 300 addresses was too big for a class C (254) and so got a class B,
+65534 addresses, and wasted 65000 of them.
+
+With CIDR the class no longer means anything. The mask can end at any bit
+position, and you write it explicitly after the address. That is all the /26 in
+172.16.1.0/26 is: it says the first 26 bits are the network part and the
+remaining 6 bits are for hosts. Nothing about the address itself implies it —
+we are the ones choosing 26.
+
+This matters in practice for us in two ways. First, we are free to use 172.16
+with a /22 and then cut /25s, /26s, /27s, /28s and /30s out of it, even though
+"class B" would have said 172.16 means /16. Second, Packet Tracer still behaves
+in the old classful way in one place: when you type an IP address starting with
+172.16 into a device, it auto-fills the mask as 255.255.0.0, the class B
+default. That is wrong for us every single time and has to be overwritten. It
+is listed in the traps section of docs/03-implementation-log.md.
+
 ## Sizing logic
 
 The plan is **VLSM**: each subnet is sized to the number of hosts it actually

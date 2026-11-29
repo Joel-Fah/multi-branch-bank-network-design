@@ -23,8 +23,7 @@ services, automatic IP allocation, secure remote connectivity, HQ redundancy.
 - Remote connectivity: SSH-only management + management VLAN (baseline).
   Teleworker remote-access VPN: TO BE DECIDED.
 - Devices: Cisco 2911 routers (enable securityk9 license for IPsec),
-  3650-24PS core (add the power supply module in the Physical tab!),
-  2960-24TT access, Server-PT servers.
+  3560-24PS core multilayer switches, 2960-24TT access, Server-PT servers.
 - Number of PCs placed per VLAN: TO BE DECIDED (full count vs representative
   sample, pending lecturer's answer). Subnets are sized for the full count
   regardless.
@@ -35,16 +34,36 @@ services, automatic IP allocation, secure remote connectivity, HQ redundancy.
 2. NEVER use pt_full_build, pt_plan_topology or any automatic addressing for
    the real project. Addresses come ONLY from docs/01-addressing-plan.md. If
    the plan seems wrong or incomplete, stop and tell me; don't improvise.
-3. Build in layers and verify each before moving on: devices & cabling →
+3. I do the subnetting calculations myself. Never fill in numbers I am supposed
+   to compute (VLAN IDs, interface IPs, ranges). When I ask you to check my
+   work, explain any mistake rather than silently correcting it.
+4. Build in layers and verify each before moving on: devices & cabling →
    VLANs/trunks → inter-VLAN routing → HSRP/STP/EtherChannel → ISP & WAN
    addressing → routing → VPN tunnels → DHCP → server services → NAT/ACLs →
    hardening & SSH → remote access.
-4. After each layer: run verification (ping, show commands, pt_* read tools),
-   save a .pkt snapshot in pkt/, back up configs to configs/, append to
+5. Paper first: a layer may only be built in Packet Tracer once the docs it
+   depends on are complete and I have approved them.
+
+   | Layer | Depends on |
+   |---|---|
+   | devices & cabling | 05-topology-and-cabling |
+   | VLANs, trunks, inter-VLAN | 01-addressing-plan, 06-interface-addressing |
+   | HSRP / STP / EtherChannel | 02-design-decisions, 06-interface-addressing |
+   | ISP, WAN, routing, tunnels | 01, 06, 08-security-plan (VPN parameters) |
+   | DHCP, DNS, servers | 07-services-plan |
+   | NAT, ACLs, SSH, hardening | 08-security-plan |
+
+   Every layer is verified against 04-test-plan.
+6. After each layer: run verification (ping, show commands, pt_* read tools),
+   save a .pkt snapshot in pkt/, back up configs to configs/backup/, append to
    docs/03-implementation-log.md (what, why, problems, fixes), update
    docs/04-test-plan.md, then git commit with a clear message.
-5. Ask before using pt_send_raw or anything that runs arbitrary JavaScript in PT.
-6. When Packet Tracer can't do something (real database, real banking app,
+7. Ask before using pt_send_raw or anything that runs arbitrary JavaScript in PT.
+8. When Packet Tracer can't do something (real database, real banking app,
    rejected IOS commands), document it as a limitation with the workaround.
-7. Keep explanations in plain English, and point out subnetting subtleties
+9. Keep explanations in plain English, and point out subnetting subtleties
    when they come up — they're the core of my grade.
+10. Writing style for all docs: simple student voice, first person ("we
+    chose…", "I calculated…"), plain explanations, show calculation steps, no
+    corporate jargon. This should read like a beginner who really understands
+    subnetting, not a consultant.
