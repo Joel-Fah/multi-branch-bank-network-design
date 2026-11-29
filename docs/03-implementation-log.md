@@ -20,7 +20,7 @@ and how it was fixed.
 | Cisco Packet Tracer | 9.0.1 | AppImage at `/opt/pt/packettracer.AppImage`, launcher `/usr/local/bin/packettracer`; installed from `CiscoPacketTracer_901_Ubuntu_64bit.deb` |
 | Claude Code | 2.1.251 | `~/.local/bin/claude` |
 | uv / uvx | 0.13.10 (x86_64-unknown-linux-gnu) | installed 2026-11-29 via the official script to `~/.local/bin` |
-| packet-tracer-mcp | TBC — see note below | run on demand by `uvx`, not permanently installed |
+| packet-tracer-mcp | 0.12.0 | run on demand by `uvx` (37 packages in the uv cache), not permanently installed; matches the extension release |
 | MCP-Control-Center.pts | v0.12.0 (release "PKA Builder: custom exams for CCNA classes", published 2026-11-11) | 28,666 bytes, sha256 `d2ef03725f0c7128583a8b2a5f6a5e84c477f1ba125c28123da9a9930981f1d0`, saved to `~/Downloads/` |
 | libopengl0 | 1.7.0-1build1 | already present |
 | libts0t64 | not installed | not needed — PT runs without it, see below |
@@ -38,9 +38,10 @@ and how it was fixed.
    it installs to `~/.local/bin`, which is already on `PATH`.
 4. Registered the MCP server at user scope:
    `claude mcp add --scope user --transport stdio packet-tracer -- uvx packet-tracer-mcp --stdio`
-   → written to `~/.claude.json`.
+   → written to `~/.claude.json`. `claude mcp list` reports
+   `packet-tracer: uvx packet-tracer-mcp --stdio - ✔ Connected`.
 5. Installed the agent skill: `uvx packet-tracer-mcp install-skill`
-   → `~/.claude/skills/packet-tracer/`.
+   → `~/.claude/skills/packet-tracer/` (`SKILL.md` + `reference/`).
 6. Downloaded `MCP-Control-Center.pts` v0.12.0 from GitHub Releases into
    `~/Downloads/`.
 7. Scaffolded this project folder and initialised a git repository.
@@ -63,9 +64,12 @@ missing shared library, the fix to propose is
 
 ### Problems and fixes
 
-- None. The first `uvx packet-tracer-mcp` invocation took over two minutes
-  because it was downloading and building the package and its dependencies into
-  the uv cache; subsequent runs start from cache.
+- The first `uvx packet-tracer-mcp` invocation took over two minutes because it
+  was downloading the package and its 37 dependencies into the uv cache;
+  subsequent runs start from cache. Not an error, just slow the first time.
+- `uvx packet-tracer-mcp --version` is not a recognised flag — it starts the
+  server and hangs instead of printing a version. The version was read from the
+  uv cache (`packet_tracer_mcp-0.12.0.dist-info`) and confirmed against PyPI.
 
 ### Still to do by hand
 
