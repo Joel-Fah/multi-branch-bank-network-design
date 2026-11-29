@@ -78,3 +78,109 @@ missing shared library, the fix to propose is
   Extensions → Scripting → Configure PT Script Modules → Add… →
   `~/Downloads/MCP-Control-Center.pts`, then enable it and open its window.
 - Verify with `pt_bridge_status`.
+
+---
+
+## 2026-11-29 (later) — MCP bridge verification and smoke test
+
+### What was done
+
+Verified the MCP → Packet Tracer bridge end to end, then ran a throwaway
+connectivity test in a new empty PT file. Nothing in this entry touches the
+real project topology.
+
+### Problem 1 — the two "connected" checks disagreed
+
+`claude mcp list` reported `packet-tracer … ✔ Connected` while
+`pt_bridge_status` reported **"Packet Tracer is NOT connected over any
+channel."** These measure different things, and only the second one matters:
+
+- `claude mcp list` only proves the MCP **server process** launches and answers
+  the protocol handshake. It never contacts Packet Tracer, and would say
+  "Connected" even with PT uninstalled.
+- `pt_bridge_status` tests the real chain:
+  MCP server → bridge on `127.0.0.1:54321` → PT extension → PT Script Engine.
+
+**Cause:** Packet Tracer was not running (no process, no `/tmp/.mount_packet*`
+mount) and the `.pts` extension had not yet been added through the GUI. The
+server half was healthy throughout — the Python process was listening on
+`127.0.0.1:54321` with a token at `~/.local/state/packet-tracer-mcp/bridge_token`.
+The bridge opens **lazily**: nothing listens until the first `pt_*` call, so
+"not connected" immediately after a restart is not by itself a fault.
+
+**Fix:** launch PT and add the script module by hand. No code change needed.
+
+### Problem 2 — the "MCP BUILDER" menu entry does not exist
+
+The bundled skill documentation says to open **Extensions → MCP BUILDER**. That
+name is outdated. What `MCP-Control-Center.pts` actually registers is
+**MCP Control Center**. Looking for "MCP BUILDER" finds nothing.
+
+Also worth recording: **the extension window does not need to be open.** With
+the window closed, the bridge falls back to a file-bridge through
+`~/PacketTracerMCP/` and everything works, just slightly slower than HTTP.
+Opening the window buys the HTTP channel and a log panel, nothing more.
+After adding the script, `pt_bridge_status` reported:
+`CONNECTED over file-bridge (the window is closed, but PT is still open with the extension).`
+
+Note that `~/pt/extensions/` stays **empty** even after a successful add — PT
+records the module elsewhere, so an empty folder there is not evidence of a
+failed install.
+
+### Problem 3 — `pt_screenshot` ignores an absolute `output_dir`
+
+Called with `output_dir=<project>/screenshots` and `filename=smoke-test.png`,
+the tool wrote to:
+
+```
+~/PacketTracerMCP/_home_<user>_Documents_..._labs_subnetting_sc/smoke-test.png.png
+```
+
+It flattened the absolute path into a directory **name** (truncated at `_sc`)
+under its own bridge folder, and appended a second `.png`. The image itself was
+fine (valid PNG, 1034×504).
+
+**Workaround:** let it write where it wants, then move the file into
+`screenshots/` and fix the name. Worth remembering for every later phase
+screenshot.
+
+### Smoke test
+
+New empty file (confirmed `DEVICES:0|LINKS:0` and `saved_filename: ""` before
+touching anything). PT version reported: **9.0.1.0858**.
+
+Built by hand with `pt_add_device` / `pt_add_link` — deliberately **not**
+`pt_full_build` or `pt_plan_topology`, per CLAUDE.md rule 2, so the test
+exercises the same tools the real build will use.
+
+| Device | Model | Port | IP |
+|---|---|---|---|
+| SW-SMOKE | 2960-24TT | Fa0/1, Fa0/2 | — |
+| PC-A | PC-PT | FastEthernet0 → SW Fa0/1 | 192.168.99.10/24 |
+| PC-B | PC-PT | FastEthernet0 → SW Fa0/2 | 192.168.99.11/24 |
+
+Cables: `straight` (the correct type host↔switch; the MCP rejects "crossover",
+the accepted spelling is `cross`). `pt_fast_forward()` was run after cabling so
+STP converged at once instead of the usual ~30 s.
+
+Results — **all passed:**
+
+- `PC-A → 192.168.99.11`: 4 sent, 4 received, **0 % loss**, avg 0 ms.
+- `PC-B → 192.168.99.10`: 4 sent, 4 received, **0 % loss**, avg 0 ms.
+- No dropped first packet in either direction. Normally the first ping times
+  out while ARP resolves; the fast-forward had already settled STP, so the ARP
+  exchange completed inside the first timeout.
+- `pt_read_mac_table(SW-SMOKE)`: 2 dynamic MACs in VLAN 1 —
+  `000A.4139.8AB7` on Fa0/1, `00D0.BCD6.A586` on Fa0/2. These match the EUI-64
+  link-local addresses returned when the IPs were set, confirming the switch is
+  genuinely learning and forwarding rather than the pings succeeding some other
+  way.
+
+Artifacts: `scratch/smoke-test.pkt` (43,525 bytes), `screenshots/smoke-test.png`
+(link lights green on all four ends).
+
+### Conclusion
+
+The toolchain works end to end: the MCP can create devices, cable them, address
+hosts, run commands inside PT and read switch state back. Ready to start the
+real build.
