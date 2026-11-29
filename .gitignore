@@ -1,0 +1,33 @@
+# --- Packet Tracer ---
+# PT writes a .pkt.bak / autosave next to the file it is editing
+*.pkt.bak
+*.pka.bak
+*~
+*.autosave
+# PT lock / temp files
+.~lock.*
+# Logs produced by PT itself
+*.log
+
+# --- Throwaway work ---
+# scratch/ is for smoke tests and experiments; keep the folder, not its contents
+scratch/*
+!scratch/.gitkeep
+
+# Keep the empty structural folders so a fresh clone has the layout
+!configs/.gitkeep
+!pkt/.gitkeep
+!screenshots/.gitkeep
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Python / tooling ---
+__pycache__/
+*.pyc
+.venv/
+venv/
