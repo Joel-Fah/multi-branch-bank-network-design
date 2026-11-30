@@ -703,3 +703,164 @@ no longer need a fresh "go". New configuration still does.
 - `configs/backup/*.cfg` — now **15** files, with real hostnames, VTP mode and
   the VLAN definitions included
 - `pkt/phase-02-vlans-trunks.pkt` re-saved (147,174 bytes)
+
+---
+
+## 2026-11-30 — Layer 3: inter-VLAN routing
+
+### What was done
+
+Inter-VLAN routing at all three sites. **136 IOS commands across 10 devices,
+none rejected.** Shown and approved before anything was typed (rule 1).
+HQ-CORE1 was done first as a canary and verified before the other nine.
+
+HQ-DMZ-SW was deliberately skipped — it has no IP address by design (D-13).
+
+| Devices | What |
+|---|---|
+| HQ-CORE1, HQ-CORE2 | `ip routing`, SVIs for VLAN 10/20/99, `ip helper-address` on Vlan10 |
+| DLA-R1, BAF-R1 | `no shutdown` on G0/1, subinterfaces .10, .99 and .999 |
+| HQ-ACC1–3, DLA-SW1, DLA-SW2, BAF-SW1 | VLAN 99 management SVI + `ip default-gateway` |
+
+### The one command that decides whether this layer works
+
+```
+ip routing
+```
+
+A 3560 ships as a **layer-2 switch**. Without `ip routing` you can create
+SVIs, give them addresses, watch them come up, and the switch still will not
+forward a single packet between them. Everything looks configured and nothing
+works. It is the classic multilayer-switch trap and it is a single line.
+
+The proof it took effect: `pt_read_routes` on HQ-CORE1 immediately showed
+three **connected** routes (172.16.0.0/25 via Vlan10, 172.16.0.128/28 via
+Vlan20, 172.16.0.144/28 via Vlan99). A pure layer-2 switch has no routing
+table at all.
+
+### Router-on-a-stick: three things that matter
+
+**`no shutdown` on the physical interface.** Subinterfaces inherit the parent
+interface's state, so configuring G0/1.10 perfectly and leaving G0/1 shut
+leaves everything down. This also brought up the first 2 of the 11 router
+links that had been administratively down since Layer 1.
+
+**`encapsulation dot1Q` must come before `ip address`.** IOS rejects an
+address on a subinterface that has no encapsulation yet.
+
+**The .999 subinterface carries no IP on purpose.** It exists only to claim
+the native VLAN with `encapsulation dot1Q 999 native`, so the router expects
+those frames untagged and agrees with the switch. Leave it out and you get a
+native VLAN mismatch.
+
+### ⚠ A temporary deviation from docs/06 that MUST be corrected
+
+docs/06 says the HQ access switches use **172.16.0.145** — the HSRP virtual IP
+— as their default gateway. That address **does not exist yet**, because HSRP
+is the next layer. So HQ-ACC1, HQ-ACC2 and HQ-ACC3 were given:
+
+```
+ip default-gateway 172.16.0.146      ← HQ-CORE1's real Vlan99 SVI
+```
+
+**This must change to 172.16.0.145 when HSRP is configured.** If it is
+forgotten, all three access switches keep pointing at one specific core and
+lose management reachability the moment that core fails — precisely the
+failure HSRP exists to prevent, and it would not show up in any test until
+somebody simulated a core failure. It is recorded as an open item in
+docs/04-test-plan.md and flagged in the three config backup files.
+
+The same applies to the HQ test PC, which used 172.16.0.2 rather than
+172.16.0.1 as its gateway. The branch gateways (.65 and .161) are router
+subinterfaces with no HSRP, so those are final.
+
+### Test PCs — temporary, and reverted
+
+One PC per site was given a static address **from the reserved block of its
+subnet**, not from the DHCP range, so nothing can collide when DHCP arrives:
+
+| PC | Address | Gateway |
+|---|---|---|
+| HQ-PC01 | 172.16.0.4/25 | 172.16.0.2 (temporary) |
+| DLA-PC01 | 172.16.1.4/26 | 172.16.1.1 |
+| BAF-PC01 | 172.16.1.132/27 | 172.16.1.129 |
+
+**All three were reverted to DHCP after testing.** They now show
+`0.0.0.0` with no lease, which is correct — SRV-NET has no address and no DHCP
+service yet. The relay is configured and pointing at an address that does not
+answer.
+
+### Results — everything passed
+
+| Test | Result |
+|---|---|
+| HQ-PC01 → 172.16.0.2 (its gateway) | 4/4 |
+| HQ-PC01 → 172.16.0.130 (VLAN 20 SVI, CORE1) | 4/4 — **inter-VLAN routing works** |
+| HQ-PC01 → 172.16.0.131 (VLAN 20 SVI, CORE2) | 2/4 then **4/4** on retry — ARP, see below |
+| HQ-CORE1 → .3 / .131 / .147 (all CORE2 SVIs) | 4/5, 5/5, 4/5 |
+| HQ-CORE1 → 172.16.0.148 (HQ-ACC1 management) | 3/5 |
+| DLA-PC01 → 172.16.1.1 then .65 | 4/4, 4/4 |
+| DLA-PC01 → 172.16.1.67 (DLA-SW2 management) | 2/4, **TTL 254** |
+| BAF-PC01 → 172.16.1.129 then .161 | 4/4, 4/4 |
+| BAF-PC01 → 172.16.1.162 (BAF-SW1 management) | 2/4, **TTL 254** |
+
+### Why several pings started with timeouts — and why it is not a fault
+
+Every partial result above follows the same shape: the first one or two
+packets fail, then everything succeeds. On the IOS pings it shows as
+`.!!!!` — one dot, then four exclamation marks.
+
+That is **ARP**, not a problem. Before a device can send to an address on a
+connected subnet it needs the MAC address, so it broadcasts an ARP request and
+waits. The ping timeout is shorter than the time that takes on a first
+attempt, so packet one is lost while the ARP resolves. Once the MAC is in the
+ARP cache, every subsequent packet goes straight out. Re-running
+`HQ-PC01 → 172.16.0.131` gave a clean 4/4, which confirms it.
+
+The lesson for the test plan: **a first ping that starts with a dot or two and
+then succeeds is a cache miss, not a failure.** A real failure is `.....` —
+all dots, every time, no matter how often you repeat it.
+
+**TTL is the other thing worth reading.** The replies from DLA-SW2 and BAF-SW1
+came back with **TTL 254**, one less than the 255 from a directly connected
+device. That single decrement is proof the packet was *routed* — it crossed
+the branch router on its way from VLAN 10 to VLAN 99 — rather than simply
+switched. Inter-VLAN routing on a stick, demonstrated by one number.
+
+### Routing tables
+
+| Device | Routes |
+|---|---|
+| HQ-CORE1 / HQ-CORE2 | 3 connected: /25 Vlan10, /28 Vlan20, /28 Vlan99 |
+| DLA-R1 | 172.16.1.0/26 and 172.16.1.64/29, both connected, plus their /32 local routes |
+| BAF-R1 | 172.16.1.128/27 and 172.16.1.160/29, same |
+
+The **L** (local) /32 entries on the routers are the router's own interface
+addresses. IOS 15 adds them automatically so the router can recognise traffic
+addressed to itself without consulting the connected route. The 3560s run IOS
+12.2 and do not show them.
+
+### Saved and verified
+
+`write memory` on all 10 devices, then **each one individually checked** with
+`pt_backup_config` rather than trusting the `[OK]` — the standing practice
+since two saves silently failed earlier today. All 10 confirmed in NVRAM:
+HQ-CORE1 190 lines, HQ-CORE2 187, HQ-ACC1–3 176 each, DLA-SW1 161, DLA-SW2
+155, BAF-SW1 170, DLA-R1 and BAF-R1 100 each. No failures this time.
+
+### What is still deliberately broken
+
+- **No HQ↔branch traffic.** No WAN addressing, no tunnels, no routing
+  protocol. The three sites are still separate islands, by design.
+- **DHCP gives no lease.** SRV-NET has no address and no services yet.
+- **Servers have no addresses.** They come in the services layer.
+- **The HQ-R1/R2 ↔ core routed links are not configured** (172.16.2.0/30 and
+  .4/30). They carry traffic out of HQ, so they belong to the WAN layer. None
+  of this layer's tests needed them.
+- HQ-ACC3 is still STP root; one CORE1↔CORE2 cable is still blocked.
+
+### Artifacts
+
+- `pkt/phase-03-intervlan-routing.pkt` (149,838 bytes)
+- `screenshots/phase-03-intervlan-routing.png`
+- `configs/backup/*.cfg` — the 10 changed devices updated

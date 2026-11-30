@@ -98,7 +98,33 @@ now verified with `pt_backup_config` rather than trusted.
 
 ## Layer 3 — Inter-VLAN routing
 
-> Placeholder.
+Run 2026-11-30. Snapshot: `pkt/phase-03-intervlan-routing.pkt`.
+
+| # | Test | Command / action | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| 3.1 | All IOS accepted | `pt_cli` ×10 | no rejected lines | 136 commands, 0 rejected | ✅ |
+| 3.2 | `ip routing` active on the cores | `pt_read_routes` | a routing table exists | 3 connected routes on each core (Vlan10 /25, Vlan20 /28, Vlan99 /28) | ✅ |
+| 3.3 | PC reaches its own gateway | ping from each test PC | 4/4 | HQ 4/4, DLA 4/4, BAF 4/4 | ✅ |
+| 3.4 | Inter-VLAN routing at HQ | HQ-PC01 → 172.16.0.130 | 4/4 | 4/4 | ✅ |
+| 3.5 | Reaching the other core's SVI | HQ-PC01 → 172.16.0.131 | replies | 2/4 first run (ARP), **4/4 on retry** | ✅ |
+| 3.6 | Core ↔ core SVIs | HQ-CORE1 → .3 / .131 / .147 | replies | 4/5, 5/5, 4/5 (first-packet ARP) | ✅ |
+| 3.7 | L2 switch management reachable | HQ-CORE1 → 172.16.0.148 | replies | 3/5 (ARP) | ✅ |
+| 3.8 | Branch router-on-a-stick | DLA-PC01 → .1 then .65; BAF-PC01 → .129 then .161 | 4/4 each | 4/4 on all four | ✅ |
+| 3.9 | Branch VLAN 10 → VLAN 99 is **routed** | DLA-PC01 → .67; BAF-PC01 → .162 | replies with TTL 254 | both replied **TTL 254** — one hop, so routed not switched | ✅ |
+| 3.10 | Branch router connected routes | `pt_read_routes` | /26 + /29 at DLA, /27 + /29 at BAF | correct, plus the IOS 15 local /32s | ✅ |
+| 3.11 | Configs saved to NVRAM | `write memory` then `pt_backup_config` ×10 | all saved | all 10 verified individually; no silent failures this time | ✅ |
+| 3.12 | Test PCs reverted to DHCP | `pt_host_ip_config mode=dhcp` | DHCP, no lease yet | all 3 on DHCP, 0.0.0.0, no lease (correct — no DHCP server yet) | ✅ |
+
+### ⚠ Open item carried into the HSRP layer
+
+| # | Item | Why it matters |
+|---|---|---|
+| 3.13 | **HQ-ACC1/2/3 `ip default-gateway` is 172.16.0.146, not the 172.16.0.145 in docs/06** | .145 is the HSRP VIP and does not exist yet. If this is not changed when HSRP is configured, all three access switches stay pointed at HQ-CORE1 and lose management reachability when it fails — the exact failure HSRP prevents, and invisible until somebody tests a core failure. |
+
+Reading the results: a ping that starts `.` or `..` and then succeeds is **ARP
+cache miss, not a fault** — the first packet is lost while the MAC is
+resolved. A genuine failure is all dots, repeatably.
+
 
 ## Layer 4 — HSRP / STP / EtherChannel
 
