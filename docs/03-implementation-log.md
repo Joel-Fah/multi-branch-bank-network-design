@@ -34,6 +34,26 @@ to bite, kept at the top so they are easy to find during a build.
 - **The MCP extension menu entry is "MCP Control Center", not "MCP BUILDER"**
   as the bundled skill docs claim, and `~/pt/extensions/` stays empty even
   after a successful install. (Found 2026-11-29.)
+- **`passive-interface default` catches interfaces created *later* only when
+  the config is replayed, not when it is typed.** Typing
+  `passive-interface default` and then creating a Tunnel interface by hand
+  leaves the tunnel **active** — but reopening the `.pkt` replays the
+  startup-config top to bottom, the OSPF block is parsed first, and this time
+  the tunnel **is** passive. Same config, different behaviour, and only on a
+  cold start. **PT also rejects `no passive-interface Tunnel1`**, so the
+  tunnel cannot be carved out of the default. Use an explicit passive list
+  instead. (Found 2026-11-30 — see D-26.)
+- **A live test cannot prove configuration durability.** Anything that
+  depends on the order the config is applied in only shows up after a
+  `reload` or a `.pkt` reopen. If a behaviour might be order-dependent,
+  reload the device and watch the boot log. (Learned 2026-11-30.)
+- **`pt_backup_config` does not actually write a file.** It accepts an
+  `output_dir` and returns the full startup-config in its result, but no file
+  appears there or anywhere else (checked `~/PacketTracerMCP/` and the whole
+  home directory). Treat it as a **read** tool: the files in
+  `configs/backup/` have to be written by hand from what it returns. Worth
+  knowing, because the files sat silently stale for a whole layer before we
+  noticed. (Found 2026-11-30.)
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -1406,3 +1426,133 @@ exactly what we see. We have not proved this and are not asserting it.
 **Why it matters even though VLAN 999 has no hosts:** any untagged frame
 arriving on a trunk lands in VLAN 999, and with a loop present the first such
 broadcast becomes a storm. It also undermines the reason the VLAN exists.
+
+### VLAN 999: what we tried, and the decision
+
+We tried the standard fix: prune the native VLAN from every trunk with
+`switchport trunk allowed vlan remove 999`.
+
+**It fixed VLAN 999 and broke everything else.** With 999 gone from the
+allowed lists, HQ-CORE2 Fa0/24 went `Desg FWD` for **VLANs 10 and 20** on the
+inter-core trunks — a real loop in the user and server VLANs — and
+core-to-core unicast stopped working. We reverted with
+`switchport trunk allowed vlan add 999`. The STP state did not come back on
+its own; the port had to be bounced by hand in the GUI before the network
+recovered.
+
+**Decision (verified with my tutor): accept and document. No further
+attempts.**
+
+The residual risk is **theoretical here**. A loop only hurts if something
+puts traffic into the looping VLAN. On our trunks the only untagged traffic
+is switch control traffic — BPDUs, CDP, DTP — which is addressed to switch
+multicast addresses and is **consumed by the receiving switch, not flooded
+onward**. No host is in VLAN 999 (D-11) and no access port is in it (D-22),
+so nothing can generate an untagged data frame. The loop has nothing to
+carry.
+
+In a real network we would prune the native VLAN from the trunks, which is
+standard practice and is exactly what we attempted. We are not doing it here
+only because this simulator responds by breaking VLANs 10 and 20, and a
+broken user VLAN is far worse than a dormant loop in a VLAN carrying nothing.
+
+The untagged-BPDU explanation above **stays a hypothesis**. The pruning
+result is weak supporting evidence for it — changing whether VLAN 999 rides
+the trunk changed the VLAN 999 STP outcome, which is what the hypothesis
+predicts — but the same experiment also showed PT's STP is unstable under
+native-VLAN changes generally, so it proves nothing on its own.
+
+Written up as a decision in D-11, with the storm-containment half in D-22.
+
+### ⚠ `passive-interface default` and tunnels: a build-order trap
+
+**Symptom.** After saving the `.pkt`, closing it and reopening it, all four
+GRE tunnel adjacencies were down. Nothing in the configuration had changed.
+
+**What was actually going on.** The four routers ran
+`passive-interface default`, and we never typed
+`no passive-interface Tunnel1`. The tunnels worked anyway, so we assumed
+tunnel interfaces were exempt from the default. They are not.
+
+`passive-interface default` applies to interfaces that exist, or are created,
+*while it is in effect*. We typed it during the WAN layer, when no tunnel
+existed, and created the tunnels interactively afterwards — so they were
+never caught by it. But on reopen, PT replays the **startup-config from the
+top**, and in that file `router ospf 1` with its `passive-interface default`
+is parsed **before** the tunnel interfaces come up. This time they did
+inherit passive, and every adjacency stayed down.
+
+So the same configuration behaves differently depending on whether it was
+typed or replayed. A live test cannot catch this.
+
+**PT rejects the obvious fix.** `no passive-interface Tunnel1` inside
+`router ospf` is not accepted — the Tunnel keyword is refused there. There is
+no way to carve the tunnels out of the default.
+
+**The fix we applied (Option A, verified with my tutor).** Drop the default
+on HQ-R1, HQ-R2, DLA-R1 and BAF-R1 and list the passive interfaces by hand.
+Only interfaces that actually exist on each router were listed:
+
+```
+! HQ-R1 and HQ-R2
+router ospf 1
+ no passive-interface default
+ passive-interface GigabitEthernet0/0
+ passive-interface GigabitEthernet0/2
+ passive-interface Loopback0
+ passive-interface Vlan1
+
+! DLA-R1 and BAF-R1 (these have the user subinterfaces)
+router ospf 1
+ no passive-interface default
+ passive-interface GigabitEthernet0/0
+ passive-interface GigabitEthernet0/1
+ passive-interface GigabitEthernet0/1.10
+ passive-interface GigabitEthernet0/1.99
+ passive-interface GigabitEthernet0/1.999
+ passive-interface GigabitEthernet0/2
+ passive-interface Loopback0
+ passive-interface Vlan1
+```
+
+The three cores and HQ-DMZ-SW keep `passive-interface default`: they have no
+tunnels and no interface that could be created after the OSPF block is
+parsed.
+
+**Durability test — the point of the exercise.** A live `show` proves
+nothing, because the bug only appears on a cold start. So we reloaded DLA-R1
+completely:
+
+```
+00:00:24: %OSPF-5-ADJCHG: Process 1, Nbr 172.16.2.242 on Tunnel2 from LOADING to FULL, Loading Done
+00:00:24: %OSPF-5-ADJCHG: Process 1, Nbr 172.16.2.241 on Tunnel1 from LOADING to FULL, Loading Done
+```
+
+Both adjacencies back **24 seconds after boot, with no manual command**. That
+is the proof.
+
+**Verification after the reload:**
+
+| Check | Result |
+|---|---|
+| `show ip protocols`, HQ-R1 | passive: Vlan1, Gi0/0, Gi0/2, Lo0 — **no Tunnel** |
+| `show ip protocols`, HQ-R2 | passive: Vlan1, Gi0/0, Gi0/2, Lo0 — **no Tunnel** |
+| `show ip protocols`, DLA-R1 | passive list as configured — **no Tunnel** |
+| `show ip protocols`, BAF-R1 | passive: Vlan1, Gi0/0, Gi0/1, Gi0/1.10/.99/.999, Gi0/2, Lo0 — **no Tunnel** |
+| HQ-R1 neighbours | `.245` Tu1 FULL, `.246` Tu2 FULL, `.243` Gi0/1 FULL |
+| HQ-R2 neighbours | `.245` Tu1 FULL, `.246` Tu2 FULL, `.244` Gi0/1 FULL |
+| DLA-R1 neighbours | `.241` Tu1 FULL, `.242` Tu2 FULL |
+| BAF-R1 neighbours | `.241` Tu1 FULL, `.242` Tu2 FULL |
+| **All eight tunnel adjacencies** | **FULL** |
+| DLA-R1 → 172.16.2.9 (HQ-R1 Tu1) | **5/5** — this was 3/5 before, now clean |
+| DLA-R1 → 172.16.0.130 (HQ server VLAN) | 5/5 |
+| DLA-R1 → 172.16.1.129 (Bafoussam users) | 5/5 |
+| BAF-R1 → 172.16.2.9 / 172.16.0.130 / 172.16.1.1 | 5/5, 5/5, 5/5 |
+
+**Standing rule from now on:** every new interface must either be added to
+the passive list, or be explicitly justified as one OSPF is allowed to speak
+on. With the default gone, forgetting an interface now means OSPF leaks onto
+it instead of silently refusing to form an adjacency. The failure is louder,
+which is why we chose it — but it is no longer automatic.
+
+Written up as the D-26 amendment.

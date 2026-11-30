@@ -456,6 +456,73 @@ ends** of every trunk. If one side says 999 and the other says 1, the switches
 log a native VLAN mismatch and the two VLANs get merged into one broadcast
 domain, which is exactly the problem we were trying to avoid.
 
+**Amendment (after the HSRP/STP layer) — VLAN 999 does not converge in
+Packet Tracer, and we are accepting that**
+
+VLAN 999 works as designed in every respect except one: **spanning tree does
+not converge correctly for it in Packet Tracer.** This is what we measured on
+the built network:
+
+| Port | VLAN 10 | VLAN 99 | VLAN 999 |
+|---|---|---|---|
+| HQ-ACC1 Gi0/2 | `Altn BLK` | `Altn BLK` | `Altn BLK` |
+| HQ-ACC2 Gi0/2 | `Altn BLK` | `Altn BLK` | **`Desg FWD`** |
+| HQ-ACC3 Gi0/2 | `Altn BLK` | `Altn BLK` | `Altn BLK` |
+| HQ-CORE2 Fa0/24 | `Altn BLK` | `Altn BLK` | **`Desg FWD`** |
+
+For VLAN 999 alone, two ports that should be blocking are forwarding, which
+leaves two unbroken loops. Every other VLAN converges correctly on every
+switch. That is the observation; it is reproducible.
+
+**Our hypothesis for why — still a hypothesis, not a proven cause.** VLAN 999
+is the native VLAN, so its frames cross the trunks **untagged**, including
+its PVST+ BPDUs. Packet Tracer may not reliably associate an untagged BPDU
+with VLAN 999. A switch that never hears its neighbour's VLAN 999 BPDU would
+declare itself designated — which is exactly the pattern in the table above.
+We have not proved this and we are not asserting it. The one piece of
+supporting evidence we do have is described next.
+
+**What we tried: pruning VLAN 999 from the trunks.** If the untagged BPDU is
+the problem, removing VLAN 999 from the allowed list on every trunk should
+make the symptom disappear, because there is then no VLAN 999 spanning-tree
+instance running across those links at all. We ran
+`switchport trunk allowed vlan remove 999` on all trunks.
+
+**The result, and why we reverted.** It did fix VLAN 999 — the loop was gone.
+But it broke spanning tree for the VLANs that matter: **HQ-CORE2 Fa0/24 went
+`Desg FWD` for VLANs 10 and 20** on the inter-core trunks, creating a real
+loop in the user and server VLANs, and core-to-core unicast died. We put 999
+back with `switchport trunk allowed vlan add 999`, and the network recovered.
+
+That outcome is interesting in both directions. It is **weak supporting
+evidence for the hypothesis** — changing whether VLAN 999 rides the trunk
+changed the VLAN 999 STP outcome, which is what the hypothesis predicts. But
+it also shows the simulator's STP is unstable under native-VLAN changes in
+general, which is itself a reason not to read too much into the result.
+
+**The decision: accept and document, no further attempts.**
+
+We judge the residual risk **theoretical in this network**. The reason VLAN
+999 is dangerous in principle is that a loop there turns the first untagged
+broadcast into a storm. But on our trunks, the only untagged traffic is
+**switch control traffic** — BPDUs, CDP, DTP. Those frames are addressed to
+switch multicast addresses, so a switch **consumes** them rather than
+flooding them onward. There is no host in VLAN 999 (that is the whole point
+of D-11) and no access port in it (D-22), so nothing generates an untagged
+data frame that could circulate. A loop with no traffic to carry does not
+produce a storm.
+
+**What we would do in a real network.** We would prune the native VLAN from
+every trunk — `switchport trunk allowed vlan remove 999` — which is standard
+practice and is exactly what we tried. On real hardware this is safe, and it
+would remove the residual risk entirely instead of merely bounding it. We are
+not doing it here only because this simulator reacts to it by breaking the
+VLANs we actually depend on, and a broken VLAN 10 is a much worse outcome
+than a dormant loop in a VLAN carrying nothing.
+
+The anomaly, the attempt, the revert and this reasoning are logged in
+docs/03 so the limitation is visible rather than hidden.
+
 ---
 
 ## D-12 — Number of switches per site
@@ -976,6 +1043,30 @@ VLAN 998 exists only to keep them apart.
 Shutting the port down as well is belt and braces: if someone later re-enables
 a port without thinking, it is still in a VLAN that goes nowhere.
 
+**Amendment — this decision survives the VLAN 999 STP anomaly, and is part
+of why we can accept it**
+
+After the build we found that spanning tree does not converge correctly for
+VLAN 999 in Packet Tracer: two ports that should block are forwarding, so
+VLAN 999 has a loop. The full observation, our hypothesis, the pruning
+attempt and the revert are written up in the D-11 amendment; we decided to
+accept and document rather than keep trying to fix it.
+
+The part that belongs here is **why that loop is harmless in our build, and
+it is this decision that makes it so.** A loop only becomes a broadcast storm
+if something injects traffic into the looping VLAN. Because unused ports are
+parked in VLAN 998 and shut down, and no port anywhere is assigned to VLAN
+999, there is no port in the entire network that can put a data frame into
+VLAN 999. The only untagged traffic on the trunks is switch control traffic,
+which switches consume rather than flood. The loop exists with nothing to
+carry.
+
+If we had made the tidy-looking choice and parked unused ports in VLAN 999,
+the same anomaly would have been a live storm risk on every spare port in the
+building rather than a dormant one. We chose VLAN 998 for the VLAN-hopping
+reason above, before we knew about the STP problem — the storm protection is
+a second benefit we got for free.
+
 ---
 
 ## D-23 — Teleworker VPN: designed on paper, not built
@@ -1228,6 +1319,88 @@ it never appears on the user or server VLANs.
 is silent until explicitly enabled. If a future adjacency does not form, the
 first thing to check is whether its interface was ever taken out of passive.
 It is a quiet failure mode and it is in the test plan as R1.
+
+**Amendment (VPN layer) — we dropped `passive-interface default` on the four
+routers and wrote the passive list out by hand**
+
+The warning above turned out to be worse than we thought, and it cost us a
+long debugging session, so it is worth writing down properly.
+
+When we built the four GRE tunnels, the adjacencies came up immediately even
+though the routers were running `passive-interface default` and we had never
+typed `no passive-interface Tunnel1`. We assumed tunnels were simply exempt.
+They are not. What actually happened is a **build-order accident**:
+
+- `passive-interface default` only applies to interfaces that exist, or are
+  created, *while that command is in effect in the running configuration*.
+- We typed `passive-interface default` during the WAN layer, when no tunnel
+  existed. Later we created Tunnel1 and Tunnel2 **interactively**, and IOS
+  did not retro-apply the default to them. So they were active, and OSPF
+  worked.
+
+Then we saved, closed the `.pkt` and reopened it. On reopen, Packet Tracer
+replays the **startup-config from the top**. In that file `router ospf 1` and
+its `passive-interface default` are parsed *before* the interfaces are
+brought up, so this time the tunnels **did** inherit passive. Every tunnel
+adjacency stayed down and the branches lost HQ. Nothing in the configuration
+had changed — only the order in which it was applied.
+
+The obvious fix does not work: **Packet Tracer rejects
+`no passive-interface Tunnel1`** inside `router ospf`. The Tunnel keyword is
+not accepted there, so we cannot carve the tunnels out of the default.
+
+So we removed the default on **HQ-R1, HQ-R2, DLA-R1 and BAF-R1** and listed
+every passive interface explicitly instead:
+
+```
+router ospf 1
+ no passive-interface default
+ passive-interface GigabitEthernet0/0
+ passive-interface GigabitEthernet0/2
+ passive-interface Loopback0
+ passive-interface Vlan1
+```
+
+(The branch routers also list `GigabitEthernet0/1` and its `.10`, `.99` and
+`.999` subinterfaces, because that is where their users live. The two HQ
+routers do not have those subinterfaces — their user VLANs are routed by the
+cores — so their lists are shorter. We only listed interfaces that actually
+exist on each router.)
+
+This inverts the safety property, and we are choosing that deliberately:
+
+| | `passive-interface default` | explicit list |
+|---|---|---|
+| A new interface we forget about | silent — adjacency never forms | speaks OSPF — may leak the protocol |
+| Failure is | invisible, looks like a routing bug | visible, shows up as an unexpected neighbour |
+| Depends on config replay order | **yes** — this is the bug | no |
+
+We took the second column because order-dependence is the one failure we
+cannot test for in a live session. A live test proves nothing here: the bug
+only appears on a cold reload or a file reopen, which is exactly the
+situation we will be in when we demo this.
+
+**The standing rule that comes out of this:** every interface we add from now
+on must either be added to the passive list, or be explicitly justified as an
+interface OSPF is allowed to speak on. There is no longer a default catching
+them, so "I forgot" now means a leak instead of a silence.
+
+**The durability proof.** We did not trust a live `show`. We reloaded DLA-R1
+completely and watched the boot log:
+
+```
+00:00:24: %OSPF-5-ADJCHG: Process 1, Nbr 172.16.2.242 on Tunnel2 from LOADING to FULL
+00:00:24: %OSPF-5-ADJCHG: Process 1, Nbr 172.16.2.241 on Tunnel1 from LOADING to FULL
+```
+
+Both adjacencies back 24 seconds after boot, with no manual command. After
+the reload, `show ip protocols` on all four routers shows no Tunnel interface
+in the passive list, all eight tunnel adjacencies are FULL, and the pings
+that used to be 3/5 across Tunnel1 are now 5/5.
+
+The three cores and HQ-DMZ-SW were left on `passive-interface default`,
+because they have no tunnels and no interface that could be created after the
+OSPF block is parsed. The rule above still applies to them.
 
 ---
 
