@@ -504,6 +504,52 @@ than looking like something we forgot.
 
 ---
 
+## D-14 — VTP mode transparent on every switch
+
+**What we chose**
+
+All nine switches run `vtp mode transparent`. Every VLAN is created by hand on
+every switch that needs it.
+
+**Other options we considered**
+
+- Leave the Packet Tracer default, VTP server mode on all switches.
+- Run VTP properly: one or two servers with a domain name and a password, and
+  the rest as clients, so VLANs propagate automatically.
+
+**Why we chose this**
+
+VTP exists to save typing. One switch is the server, you create a VLAN once,
+and every other switch in the domain learns it. That is genuinely useful in a
+network with dozens of switches and dozens of VLANs.
+
+We have **nine switches and five VLANs**, and the VLAN list is not going to
+change often. The typing VTP would save us is about fifteen lines, once.
+
+Against that saving is a real risk. VTP decides whose VLAN database wins by
+**configuration revision number**, not by which switch is important. The
+revision number goes up every time a VLAN is added or deleted. If a switch
+that has been sitting on a bench — a spare, or one being reused from another
+lab — is plugged in with the same domain name and a *higher* revision number
+than the live network, the live switches accept its database as newer and
+overwrite their own. Every VLAN not on that bench switch disappears across the
+whole site, and every access port in those VLANs goes dead. It is a
+well-known way to take down a network by plugging in a cable.
+
+Transparent mode opts out entirely: the switch keeps its own VLANs, does not
+learn from anyone, and does not teach anyone. For the sake of fifteen lines of
+typing, we remove the failure mode completely.
+
+**A useful side effect**
+
+In server or client mode, VLANs live only in `vlan.dat` and do not appear in
+`show running-config`. In transparent mode the VLAN definitions move into the
+running configuration. That means our `configs/backup/*.cfg` files actually
+contain the VLANs, so a backup is a complete picture of the switch instead of
+one that silently omits its VLAN database.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.

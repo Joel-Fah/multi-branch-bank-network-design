@@ -69,3 +69,9 @@ services, automatic IP allocation, secure remote connectivity, HQ redundancy.
     chose…", "I calculated…"), plain explanations, show calculation steps, no
     corporate jargon. This should read like a beginner who really understands
     subnetting, not a consultant.
+11. Standing approvals — these do NOT need a fresh "go":
+    - Saving running-config to startup-config once a layer is verified. Do it
+      automatically.
+    - Read-only verification: `show` commands, ping, traceroute, and the
+      pt_* MCP read tools.
+    Every new configuration still needs my "go".

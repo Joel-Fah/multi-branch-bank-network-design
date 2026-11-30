@@ -81,9 +81,20 @@ be fixed in the HSRP/STP/EtherChannel layer:
 - Multiple roots per VLAN across sites, because the router links are still
   down and the three sites are separate layer-2 islands.
 
-Two decisions left open, both recorded in the log: `vtp mode transparent`
-(offered, not answered, not applied) and `copy running-config startup-config`
-(not in the approved command set, so not run).
+### Layer 2 housekeeping — VTP, hostnames, saved configs (2026-11-30)
+
+| # | Test | Command / action | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| 2.13 | Hostnames set on every device | `show run \| include hostname` ×15 | matches the PT display name | all 15 correct | ✅ |
+| 2.14 | DNS lookup disabled | `show run \| include domain-lookup` ×15 | `no ip domain-lookup` | all 15 | ✅ |
+| 2.15 | VTP transparent on every switch | `show run \| include vtp`, `show vtp status` | Transparent, revision 0 | all 9; HQ-DMZ-SW shows Operating Mode Transparent, Revision 0 | ✅ |
+| 2.16 | VLANs now in the saved config | startup-config via `pt_backup_config` | VLAN definitions present | present on all 9 switches (the transparent-mode side effect) | ✅ |
+| 2.17 | startup-config exists on every device | `pt_backup_config` ×15 | non-empty NVRAM config | all 15 — **but only after a fix, see 2.18** | ✅ |
+| 2.18 | Saves actually completed | `pt_backup_config` after `copy run start` | all 15 saved first time | **DLA-R1 and ISP-B had NO startup-config** despite the copy appearing to run; their console reset mid-command. Re-saved with `write memory`, re-verified at 85 lines each | ⚠️ |
+| 2.19 | Config backups regenerated | `configs/backup/` | 15 files with real hostnames | 15 files | ✅ |
+
+Note on 2.18: `[OK]` from a command is not proof it did anything. Every save is
+now verified with `pt_backup_config` rather than trusted.
 
 ## Layer 3 — Inter-VLAN routing
 

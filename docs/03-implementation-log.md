@@ -542,3 +542,146 @@ domain name.
 - `pkt/phase-02-vlans-trunks.pkt` (142,262 bytes)
 - `screenshots/phase-02-vlans-trunks.png`
 - `configs/backup/*.cfg` — nine files, one per switch
+
+---
+
+## 2026-11-30 (end of day) — Layer 2 housekeeping: VTP, hostnames, saved configs
+
+Three decisions from the end of Layer 2, applied to **15 devices** (9 switches
+and, for the first time, the 6 routers).
+
+### What was applied
+
+Per switch:
+
+```
+hostname <NAME>
+no ip domain-lookup
+vtp mode transparent
+```
+
+Per router — the same minus VTP, which is a switching concept:
+
+```
+hostname <NAME>
+no ip domain-lookup
+```
+
+Then `copy running-config startup-config` on all 15.
+
+### running-config vs startup-config
+
+These are two separate files and nothing moves between them on its own.
+
+- **running-config lives in RAM.** It is what the device is doing *right now*.
+  Every command takes effect the instant you press Enter — and every bit of it
+  is gone if the device loses power or reloads.
+- **startup-config lives in NVRAM.** It is what the device reads when it boots.
+  It only changes when you explicitly copy the running-config over it.
+
+So everything configured in Layer 2 existed only in RAM until now. A reload
+would have thrown away all 200 commands. `copy running-config startup-config`
+(or its short form `write memory`) is what makes the configuration survive.
+
+Worth knowing the failure mode this creates in real life: a change that works
+but is never saved will quietly disappear the next time the device reboots,
+possibly months later, and the person debugging it will be looking at a device
+whose behaviour does not match the change log.
+
+### Why VTP transparent
+
+Recorded as D-14 in docs/02-design-decisions.md. Short version: VTP decides
+whose VLAN database wins by configuration revision number, so plugging in a
+spare switch with a higher revision number can wipe the VLAN database across
+the whole site. With nine switches and five VLANs, the typing VTP would save
+is about fifteen lines, once. Not worth the failure mode.
+
+The useful side effect showed up immediately: in server mode VLANs live only
+in `vlan.dat` and never appear in `show running-config`, so the Layer 2 backup
+files silently omitted every VLAN. In transparent mode the VLAN definitions
+are part of the running configuration, so the backups taken today actually
+contain them.
+
+### Hostnames — this should have been Layer 1
+
+Being honest about this: setting the IOS hostname belonged in Layer 1, with
+the devices. Up to now only the **Packet Tracer display name** was set, which
+is a label on the canvas and completely invisible from inside the device.
+Every switch's prompt said `Switch#` and every router's said `Router#`, and
+the Layer 2 config backups were nine files that all claimed to be from a
+device called "Switch".
+
+That was a real defect in those backups — if they had ever been needed, there
+would have been no way to tell which file belonged to which device except by
+reading the interface descriptions. It has been fixed and the backups
+regenerated, but the lesson is that "the name on the diagram" and "the name in
+the configuration" are two different things and both have to be set.
+
+The hostname also matters later: `crypto key generate rsa` builds the key name
+from hostname plus domain name and refuses to run while the hostname is still
+the default, so SSH would have failed at the hardening layer.
+
+### Why `no ip domain-lookup`
+
+When you mistype a command in exec mode, IOS assumes the unrecognised word is
+a hostname you want to telnet to, and tries to resolve it by DNS. With no DNS
+server reachable it sits there for 30–60 seconds, ignoring the keyboard, and
+the only escape is Ctrl+Shift+6. Disabling DNS lookup makes the typo fail
+instantly instead.
+
+### Problem: two saves silently did not happen
+
+`copy running-config startup-config` printed `Building configuration... [OK]`
+on 13 devices. On **DLA-R1 and ISP-B** the console reset mid-command instead
+(`con0 is now available / Press RETURN`), and the session dropped back to user
+mode.
+
+Checking with `pt_backup_config` showed both were reported as:
+
+> 'DLA-R1' has no saved startup-config. Run `write memory` on the device
+> before backing it up.
+
+So the copy never completed on those two, and the only visible symptom was a
+console reset that is easy to read as cosmetic. Both were re-saved with
+`write memory` (which has no filename prompt to answer) and then re-verified:
+85 lines each.
+
+**The lesson:** a command that returns without an error is not proof that it
+did anything. All 15 devices were then individually verified with
+`pt_backup_config` rather than trusting the `[OK]`. Worth doing every time
+configs are saved.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| `show running-config \| include hostname` | all 15 correct, matching the PT display names |
+| `no ip domain-lookup` present | all 15 |
+| `vtp mode transparent` present | all 9 switches |
+| `show vtp status` | Operating Mode **Transparent**, Configuration Revision **0** (a transparent switch keeps no revision number) |
+| startup-config exists | all 15, verified individually: 169–172 lines on the cores, 101–170 on the other switches, 85 on each router |
+| VLANs present in saved config | yes — confirmed in every switch's startup-config |
+
+### Two more Packet Tracer quirks found
+
+- **`show vtp status | include ...` and `show startup-config | include ...`
+  are rejected.** PT supports the pipe on `show running-config` but not on
+  those two. Use them unfiltered.
+- **PT's startup-config export mangles the allowed-VLAN list.** It renders
+  `switchport trunk allowed vlan 10,99,999` as three separate lines, `10`,
+  `99` and `999`. The device itself is configured correctly —
+  `show running-config` shows the proper comma form — but a startup-config
+  dump cannot be pasted back as-is. The backup files in `configs/backup/` are
+  written with the correct comma form and carry a note about this.
+
+### CLAUDE.md
+
+Rule 11 added, recording the standing approvals: saving running-config to
+startup-config after a verified layer, and read-only verification commands,
+no longer need a fresh "go". New configuration still does.
+
+### Artifacts
+
+- `configs/backup/*.cfg` — now **15** files, with real hostnames, VTP mode and
+  the VLAN definitions included
+- `pkt/phase-02-vlans-trunks.pkt` re-saved (147,174 bytes)
