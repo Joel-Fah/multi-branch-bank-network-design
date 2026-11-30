@@ -34,6 +34,24 @@ to bite, kept at the top so they are easy to find during a build.
 - **The MCP extension menu entry is "MCP Control Center", not "MCP BUILDER"**
   as the bundled skill docs claim, and `~/pt/extensions/` stays empty even
   after a successful install. (Found 2026-11-29.)
+- **PT rejects the `| include` pipe on some show commands.** It works on
+  `show running-config`, but **`show vtp status | include ...` and
+  `show startup-config | include ...` both fail** with "% Invalid input
+  detected". Run those two unfiltered. (Found 2026-11-30.)
+- **PT's startup-config display splits the allowed-VLAN list onto separate
+  lines.** A trunk configured as `switchport trunk allowed vlan 10,99,999`
+  shows up in the startup-config as three lines — `10`, `99`, `999`. The
+  device is configured correctly and `show running-config` shows the proper
+  comma form; it is the startup-config rendering that is wrong. Consequence:
+  **a startup-config dump cannot be pasted back into a device as-is.** The
+  files in `configs/backup/` are written with the comma form for that reason.
+  (Found 2026-11-30.)
+- **`copy running-config startup-config` can silently not happen.** On two
+  devices the console reset mid-command (`con0 is now available / Press
+  RETURN`) and the save never completed, even though nothing looked like an
+  error. Always verify afterwards with `pt_backup_config` — an `[OK]` is not
+  proof. `write memory` is the safer form because it has no filename prompt
+  to answer. (Found 2026-11-30.)
 
 ---
 
