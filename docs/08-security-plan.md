@@ -652,8 +652,18 @@ A real bank would use certificates. We use pre-shared keys because the project
 has four tunnels and no CA, and the trade-off should be stated rather than
 left looking like ignorance.
 
-> **Lab keys only.** The pre-shared keys in the build will be simple strings
-> chosen for a classroom exercise.
+> **Lab keys only.** The pre-shared keys in the build are simple strings
+> chosen for a classroom exercise. The key used is `BankVPN2026`.
+>
+> **This is only acceptable because it is a lab.** In a real deployment a
+> pre-shared key must never appear in documentation, in a repository, or in
+> a commit history — once it is in git it is in every clone and in every
+> copy of the history, and "deleting" it later does not remove it from the
+> previous commits. Real keys are generated per peer pair, kept in a secrets
+> manager or exchanged out of band, and the documentation refers to them by
+> name only (`<PSK-HQ-R1-DLA-R1>`), never by value. We are writing this one
+> down because the marker needs to be able to reproduce the build, and
+> because a key that protects nothing real cannot leak anything real.
 
 ---
 

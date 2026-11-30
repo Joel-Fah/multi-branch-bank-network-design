@@ -54,6 +54,23 @@ to bite, kept at the top so they are easy to find during a build.
   `configs/backup/` have to be written by hand from what it returns. Worth
   knowing, because the files sat silently stale for a whole layer before we
   noticed. (Found 2026-11-30.)
+- **Always start a config batch with `enable`.** A console left in user
+  mode (`Router>`) rejects `configure terminal` itself, and then every
+  command in the batch is typed at a `>` prompt where it does nothing. A
+  reload leaves the console in user mode, so this bites right after one.
+- **`[ok]` from the MCP bridge means "no error text came back", not "the
+  device accepted this".** We have seen `[ok]` on commands typed at a user
+  mode prompt that were never applied. **Always read the prompt shown in
+  the output** (`>` vs `#` vs `(config)#`) and read the config back with a
+  `show`.
+- **A bare `exit` at the `#` or `>` prompt logs the console out**, and the
+  bridge then times out for 30 s waiting for a prompt that says
+  `Press RETURN to get started`. Use `end` to leave config mode, and only
+  use `exit` to climb out of a submode you are certain you are in.
+- **PT's `crypto ipsec transform-set` does not open a submode.** On real
+  IOS it drops you into `(cfg-crypto-trans)`; in PT it is a one-liner and
+  you stay in global config. An `exit` after it leaves config mode
+  altogether. (Found 2026-11-30.)
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -1556,3 +1573,92 @@ it instead of silently refusing to form an adjacency. The failure is louder,
 which is why we chose it — but it is no longer automatic.
 
 Written up as the D-26 amendment.
+
+## 2026-11-30 — Layer 7 (VPN): IPsec canary, HQ-R1 <-> DLA-R1
+
+### Rollback, written down before the risky step
+
+```
+! on HQ-R1 and on DLA-R1
+configure terminal
+interface GigabitEthernet0/0
+ no crypto map BANK-MAP
+end
+```
+
+Removing the map from the outside interface restores **plaintext GRE**
+immediately. The tunnel interfaces, their addresses and OSPF are untouched
+by this, so the adjacency comes straight back; if it has already dropped it
+re-forms on the next hello.
+
+Everything else (the ISAKMP policy, the key, the transform set, the ACL and
+the crypto map itself) can stay in place — none of it does anything until a
+map is attached to an interface. `show crypto map` proves this: the
+`Interfaces using crypto map BANK-MAP:` line is **empty** until we apply it.
+
+Behind that, `pkt/phase-07-pre-ipsec.pkt` is the snapshot taken before any
+crypto was typed, and we have deliberately **not** saved to startup-config
+yet, so a `reload` is also a clean rollback to no crypto at all.
+
+### Blocks 1-4: everything except applying the map
+
+**What went wrong first (worth recording).** The first attempt applied
+nothing at all. The console was sitting in **user mode** (`DLA-R1>`) after
+the earlier reload, so `configure terminal` was itself rejected, and every
+command after it was typed at a `>` prompt where it meant nothing. Two
+lines even came back `[ok]` despite having done nothing, which is a reminder
+that `[ok]` from the bridge means "no error text", not "the device accepted
+this".
+
+**Lesson: always start a config batch with `enable`,** and read the prompt
+in the output, not the status.
+
+**Second problem: `exit` logged the console out.** In PT,
+`crypto ipsec transform-set ...` is a **one-liner that does not open a
+submode** — unlike real IOS, where it drops you into `(cfg-crypto-trans)`.
+Our `exit` after it therefore left global config, and the next `exit` left
+the session entirely. Count the modes, do not assume.
+
+**What is now configured on both ends:**
+
+| Piece | HQ-R1 | DLA-R1 |
+|---|---|---|
+| ISAKMP policy 10 | already present | newly added |
+| Pre-shared key | `BankVPN2026` to 203.0.113.10 | `BankVPN2026` to 203.0.113.2 |
+| Transform set BANK-TS | already present | newly added |
+| Crypto ACL | VPN-TO-DLA-R1 | VPN-TO-HQ-R1 |
+| Crypto map BANK-MAP 10 | created, **not applied** | created, **not applied** |
+
+**Verified by reading back, not by trusting the `[ok]`:**
+
+```
+HQ-R1# show crypto isakmp policy          DLA-R1# show crypto isakmp policy
+  AES 256 / Secure Hash Standard /          AES 256 / Secure Hash Standard /
+  Pre-Shared Key / DH #5 (1536 bit) /       Pre-Shared Key / DH #5 (1536 bit) /
+  lifetime 86400                            lifetime 86400
+```
+
+Identical at both ends, which is what phase 1 requires. Note we checked this
+with `show crypto isakmp policy` and **not** the running config, for the
+reason recorded earlier in this log.
+
+The crypto ACLs are exact mirrors:
+
+```
+HQ-R1   permit gre host 203.0.113.2  host 203.0.113.10
+DLA-R1  permit gre host 203.0.113.10 host 203.0.113.2
+```
+
+Source and destination swapped, nothing else different. This is the single
+most common place to get GRE-over-IPsec wrong.
+
+**State before applying the map** — nothing has changed yet, as intended:
+
+| Check | Result |
+|---|---|
+| `show crypto map`, both routers | `Interfaces using crypto map BANK-MAP:` **empty** |
+| DLA-R1 OSPF neighbours | `.241` Tu1 FULL, `.242` Tu2 FULL |
+| `show crypto isakmp sa` | **no SA** - correct, nothing is negotiating yet |
+| DLA-R1 -> 172.16.0.130 | 5/5, still in clear |
+
+Stopping here as planned, before step 3.
