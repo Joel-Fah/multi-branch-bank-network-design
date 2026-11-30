@@ -37,6 +37,8 @@ services, automatic IP allocation, secure remote connectivity, HQ redundancy.
 3. I do the subnetting calculations myself. Never fill in numbers I am supposed
    to compute (VLAN IDs, interface IPs, ranges). When I ask you to check my
    work, explain any mistake rather than silently correcting it.
+   When I say numbers were verified with my tutor, that is my approval to
+   write them into the docs.
 4. Build in layers and verify each before moving on: devices & cabling →
    VLANs/trunks → inter-VLAN routing → HSRP/STP/EtherChannel → ISP & WAN
    addressing → routing → VPN tunnels → DHCP → server services → NAT/ACLs →

@@ -364,3 +364,65 @@ The screenshot shows green triangles on all 25 switch-side links, red on the
 VLANs and trunks, which needs docs/01-addressing-plan.md and
 docs/06-interface-addressing.md complete and approved first (rule 5).
 docs/06 is still an empty template.
+
+---
+
+## 2026-11-30 (later) — Two documents drifted apart; the cross-check caught it
+
+### What happened
+
+docs/06-interface-addressing.md was written from the tutor-verified step 5
+numbers. Before committing it, every address in it was cross-checked against
+docs/01-addressing-plan.md. Five disagreements came out:
+
+| # | docs/01 (stale draft) | docs/06 (verified) |
+|---|---|---|
+| 1 | DMZ = 172.16.0.160/29 | DMZ addresses .177–.180, i.e. 172.16.0.176/29 |
+| 2 | no VPN pool recorded | VPN pool .161–.174 = 172.16.0.160/28 |
+| 3 | Douala management /28 | /29 |
+| 4 | Bafoussam management /28 | /29 |
+| 5 | — | HQ-DMZ-SW had no management address, with no explanation |
+
+docs/01 was the stale one: it still held the early draft from before the VPN
+pool existed. Items 1 and 2 turned out to be two halves of the same change —
+adding a /28 for the VPN pool and allocating largest-first pushed the DMZ /29
+from .160 up to .176.
+
+### What was done
+
+docs/01 was rewritten with approval: the corrected HQ layout, the step 2
+host-count table (devices, gateways, reserve, maximum if every port is used,
+prefix chosen, spare), the full step 3 allocation with per-site subnet tables,
+the infrastructure and public ISP breakdown, and the summary routes. The VLAN
+ID table is filled in, and per-interface addresses now live only in docs/06 so
+there is one place for them instead of two.
+
+HQ-DMZ-SW having no management IP was confirmed as deliberate and written up
+as D-13 in docs/02-design-decisions.md: the DMZ is the most exposed zone, so
+there is no management path into it, and the switch is managed over the console
+from the HQ server room.
+
+### Why this is worth recording
+
+**Nothing had been built yet.** The cabling layer does not use IP addresses, so
+the error sat in the documents without doing any harm, and it was caught by
+comparing two files rather than by debugging a broken network.
+
+Items 3 and 4 are the ones that would have hurt. A /28-versus-/29 mismatch is
+nasty precisely because every address involved is valid under both masks —
+.65, .66 and .67 are inside 172.16.1.64/28 *and* inside 172.16.1.64/29. If the
+router subinterface had been configured /29 and the switch SVIs /28, every ping
+between the three management addresses would have succeeded and the fault would
+only have surfaced later, at the edges of the subnet, where the two devices
+disagree about the broadcast address (.71 versus .79) and about which addresses
+are local. That is the kind of bug that costs an afternoon.
+
+**The lesson for the rest of the project:** the same numbers written in two
+places will drift. Either keep them in one place, or compare the places
+mechanically before building. From here on, per-interface addresses live only
+in docs/06, and docs/01 holds the subnets — one fact in one file.
+
+### CLAUDE.md
+
+Added to rule 3: when I say numbers were verified with my tutor, that is
+approval to write them into the docs.

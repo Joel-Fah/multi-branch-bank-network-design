@@ -443,6 +443,67 @@ accepted and explained in docs/05-topology-and-cabling.md section 7.
 
 ---
 
+## D-13 — HQ-DMZ-SW has no management IP address: console only
+
+**What we chose**
+
+HQ-DMZ-SW gets **no** VLAN 99 SVI and no management IP address. It is the only
+switch in the network managed purely over the console port, physically, from
+the HQ server room.
+
+**Other options we considered**
+
+- Give it a VLAN 99 SVI like every other layer-2 switch (HQ-ACC1–3, DLA-SW1,
+  DLA-SW2, BAF-SW1 all have one).
+- Give it a management address inside the DMZ subnet (VLAN 30) instead.
+- Manage it over the network but restrict access with an ACL.
+
+**Why we chose this**
+
+The DMZ is the most exposed zone in the whole design. It holds the one server
+that is reachable from the internet, and the entire reason for separating it
+is the assumption that it *might* be compromised one day.
+
+If HQ-DMZ-SW had a management address in VLAN 99, then that switch — sitting in
+the most exposed zone — would have an interface in the management VLAN, which
+reaches every router and every switch in the bank. An attacker who got onto
+that switch would have a foothold pointing straight at the management plane.
+That is exactly the pivot a DMZ is supposed to prevent, and it would undo most
+of the benefit of having a DMZ at all.
+
+Putting the management address in VLAN 30 instead is not much better: it would
+be an administrative interface sitting in the same broadcast domain as the
+internet-facing server.
+
+An ACL could restrict which addresses may reach the management interface, and
+that is what a large organisation with proper monitoring would probably do. We
+decided it is not worth it here: this is one switch, in our own server room,
+with three cables in it. The configuration almost never changes. Walking to it
+with a console cable on the rare occasions it needs touching is a small price
+for removing the attack path completely.
+
+**The trade-off, stated honestly**
+
+This conflicts with D-07, which says management is SSH-only on a dedicated
+management VLAN. HQ-DMZ-SW is a deliberate exception to that rule, not an
+oversight. The costs we are accepting:
+
+- The switch cannot be configured remotely. If it needs a change at 2 a.m.,
+  somebody drives to the office.
+- It cannot send logs to a syslog server or sync time over NTP, because it has
+  no IP address at all. Its logs live only in its own local buffer, and its
+  timestamps are relative to its own uptime rather than real time. For
+  incident investigation on the most exposed switch in the network, that is a
+  genuine loss.
+- It will not appear in any network management or monitoring system.
+
+We judged the reduced attack surface to be worth more than the convenience,
+because the thing being protected is the path into every other device in the
+bank. It is recorded here so that the exception is visible and arguable, rather
+than looking like something we forgot.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.

@@ -4,10 +4,9 @@ Every interface that carries an IP address, written down before it is typed
 into a device. This file and docs/01-addressing-plan.md are the only sources
 of addresses for the build (CLAUDE.md rule 2).
 
-> ⚠ **Five things in here disagree with docs/01-addressing-plan.md.** They are
-> listed in section 8 at the bottom. The addresses below are the ones verified
-> with my tutor; docs/01 is what needs updating, but I have not changed it
-> myself. Read section 8 before building anything.
+> ✅ **This file and docs/01-addressing-plan.md agree.** Five conflicts were
+> found when this file was first written and are now resolved — docs/01 was
+> the stale one. The history is in section 8 and in docs/01 section 9.
 
 > ⚠ **Packet Tracer will auto-fill 255.255.0.0 for any 172.16 address**,
 > because 172.16 is "class B" under the old classful rules. Every mask in this
@@ -169,7 +168,7 @@ section 7) but logically in VLAN 20 like the others.
 | HQ-ACC1 | SVI Vlan99 | 99 | 172.16.0.148 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
 | HQ-ACC2 | SVI Vlan99 | 99 | 172.16.0.149 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
 | HQ-ACC3 | SVI Vlan99 | 99 | 172.16.0.150 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
-| HQ-DMZ-SW | — | — | **not assigned** | — | — | ⚠ see section 8, item 5 |
+| HQ-DMZ-SW | — | — | **none — console only** | — | — | Deliberate: no management path into the DMZ. See D-13 in docs/02-design-decisions.md |
 
 ### VLAN 30 — DMZ (172.16.0.176/29)
 
@@ -180,8 +179,8 @@ section 7) but logically in VLAN 20 like the others.
 | HQ-R2 | G0/2 | 30 | 172.16.0.179 | 255.255.255.248 | — | routed port, HSRP standby |
 | SRV-WEB | Fa0 | 30 | 172.16.0.180 | 255.255.255.248 | 172.16.0.177 | public web server; reached from outside by static NAT |
 
-⚠ docs/01 puts the DMZ at 172.16.0.160/29. These addresses are in
-172.16.0.176/29. See section 8, item 1.
+The DMZ is 172.16.0.176/29 (usable .177–.182, broadcast .183). It moved up
+from .160 when the VPN pool /28 was added — see docs/01 section 6.
 
 ### Remote-access VPN pool (paper only)
 
@@ -189,7 +188,7 @@ section 7) but logically in VLAN 20 like the others.
 |---|---|---|
 | Teleworker VPN pool | 172.16.0.161 – .174 | = 172.16.0.160/28. Paper only — not configured, pending the D-07 decision |
 
-⚠ This range sits exactly where docs/01 puts the DMZ. See section 8, item 2.
+This is the /28 whose arrival pushed the DMZ up to .176.
 
 ### HQ internal routed links (172.16.2.0/24)
 
@@ -221,8 +220,9 @@ section 7) but logically in VLAN 20 like the others.
 | DLA-SW2 | SVI Vlan99 | 99 | 172.16.1.67 | 255.255.255.248 | 172.16.1.65 | L2 switch, needs `ip default-gateway` |
 | Douala PCs | Fa0 | 10 | DHCP 172.16.1.6 – .62 | 255.255.255.192 | 172.16.1.1 | 57 addresses; pool on DLA-R1 (see D-05) |
 
-⚠ docs/01 gives the Douala management subnet a /28, not a /29. See section 8,
-item 3.
+Douala management is 172.16.1.64/29: usable .65–.70, broadcast .71. The /29
+mask must be identical on DLA-R1 G0/1.99 and on both switch SVIs — see docs/01
+section 9 for why a mismatch here is so hard to spot.
 
 ---
 
@@ -237,45 +237,31 @@ item 3.
 | BAF-SW1 | SVI Vlan99 | 99 | 172.16.1.162 | 255.255.255.248 | 172.16.1.161 | L2 switch, needs `ip default-gateway` |
 | Bafoussam PCs | Fa0 | 10 | DHCP 172.16.1.134 – .158 | 255.255.255.224 | 172.16.1.129 | **25 addresses for up to 24 ports** — see section 2 |
 
-⚠ docs/01 gives the Bafoussam management subnet a /28, not a /29. See section
-8, item 4.
+Bafoussam management is 172.16.1.160/29: usable .161–.166, broadcast .167.
+Same rule — the mask must match on BAF-R1 G0/1.99 and on BAF-SW1's SVI.
 
 ---
 
-## 8. ⚠ Inconsistencies with docs/01-addressing-plan.md
+## 8. Conflicts that were found and resolved
 
-Found while cross-checking. **Nothing below was changed by me** — the
-addresses in this file are the tutor-verified ones, and docs/01 is what needs
-bringing into line. I need to decide and do that myself before the addressing
-layer is built.
+When this file was first written, cross-checking it against
+docs/01-addressing-plan.md turned up five disagreements. docs/01 still held an
+early draft; the addresses here are the tutor-verified ones. All five are now
+fixed in docs/01, and the two files agree.
 
-| # | What docs/01 says | What this file uses | Effect |
+| # | What the docs/01 draft said | What is correct | Resolution |
 |---|---|---|---|
-| 1 | DMZ = 172.16.0.160/29 (usable .161–.166) | DMZ addresses .177–.180, i.e. 172.16.0.**176**/29 | The DMZ has moved up by two /29 blocks, into what docs/01 labels "reserved for growth (.168–.255)". |
-| 2 | nothing at .160–.175 except the DMZ | VPN pool .161–.174, i.e. 172.16.0.160/28 | The VPN pool now occupies exactly the block docs/01 reserves for the DMZ. |
-| 3 | Douala management = 172.16.1.64/**28** (usable .65–.78) | 172.16.1.64/**29** (usable .65–.70) | Mask disagreement. Both hold the three addresses used, but the subnet size and broadcast address differ. |
-| 4 | Bafoussam management = 172.16.1.160/**28** (usable .161–.174) | 172.16.1.160/**29** (usable .161–.166) | Same mask disagreement. |
-| 5 | — | HQ-DMZ-SW has no management address, while every other L2 switch has one | HQ-DMZ-SW is a 2960 like the rest. As it stands it could only be managed from the console. |
+| 1 | DMZ = 172.16.0.160/29 | DMZ = 172.16.0.**176**/29 | docs/01 updated. The VPN pool /28 took .160–.175 under largest-first allocation. |
+| 2 | nothing recorded at .160–.175 | VPN pool = 172.16.0.160/28 (.161–.174) | docs/01 updated; the pool now appears in the HQ table. |
+| 3 | Douala management /28 | 172.16.1.64/**29** (.65–.70, bcast .71) | docs/01 corrected to /29. |
+| 4 | Bafoussam management /28 | 172.16.1.160/**29** (.161–.166, bcast .167) | docs/01 corrected to /29. |
+| 5 | HQ-DMZ-SW had no management address, unexplained | **Deliberate — console only** | Recorded as D-13 in docs/02-design-decisions.md. |
 
-Items 1 and 2 are consistent **with each other** — read together they describe
-a tidier HQ layout than docs/01 currently has:
-
-| Block | Purpose | Range |
-|---|---|---|
-| 172.16.0.0/25 | Users | .0 – .127 |
-| 172.16.0.128/28 | Servers | .128 – .143 |
-| 172.16.0.144/28 | Management | .144 – .159 |
-| 172.16.0.160/28 | VPN pool | .160 – .175 |
-| 172.16.0.176/29 | DMZ | .176 – .183 |
-| 172.16.0.184 – .255 | Reserved for growth | — |
-
-That layout has no overlaps and no gaps, so the addressing itself is sound;
-it is docs/01 that is out of date.
-
-Items 3 and 4 are a straight contradiction and need one answer or the other.
-The mask has to be identical on the router subinterface and on every switch
-SVI in that subnet — if the router says /29 and a switch says /28 they
-disagree about where the subnet ends, and about the broadcast address.
+The lesson is in docs/03-implementation-log.md: two documents describing the
+same addresses drifted apart, and the only reason it was caught is that they
+were compared line by line before anything was configured. Items 3 and 4 in
+particular would have produced a mask mismatch that pings would not have
+revealed.
 
 ## 9. Checks that passed
 
