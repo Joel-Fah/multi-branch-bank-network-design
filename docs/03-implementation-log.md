@@ -46,6 +46,22 @@ to bite, kept at the top so they are easy to find during a build.
   **a startup-config dump cannot be pasted back into a device as-is.** The
   files in `configs/backup/` are written with the comma form for that reason.
   (Found 2026-11-30.)
+- **Reloading a 3560 through the MCP crashed Packet Tracer.** Reloading
+  HQ-CORE1 worked; reloading HQ-CORE2 immediately afterwards took the whole PT
+  process down (no process, no AppImage mount, nothing in `~/pt/saves/`). Any
+  unsaved topology was lost. **Save a `.pkt` snapshot before any reload**, and
+  prefer not to reload two devices back to back. (Found 2026-11-30.)
+- **Save a `.pkt` snapshot before anything risky, even mid-layer.** A snapshot
+  is a cheap safety net, not a claim that the layer is finished. Losing an
+  hour of verified configuration to a crash is entirely avoidable.
+  (Learned the hard way 2026-11-30.)
+- **Packet Tracer forwards data over an EtherChannel but does not run
+  spanning tree across it** (observed in our PT 9.0.1 build). Both ends report
+  the Port-channel as `Desg`, so no BPDUs are exchanged over it, the far core
+  picks an absurd high-cost root path through an access switch, and the
+  resulting ring is never blocked. Full evidence in D-25. If you need a
+  bundle between two switches *and* a redundant path around it, expect this.
+  (Found 2026-11-30.)
 - **`copy running-config startup-config` can silently not happen.** On two
   devices the console reset mid-command (`con0 is now available / Press
   RETURN`) and the save never completed, even though nothing looked like an
@@ -864,3 +880,93 @@ HQ-CORE1 190 lines, HQ-CORE2 187, HQ-ACC1–3 176 each, DLA-SW1 161, DLA-SW2
 - `pkt/phase-03-intervlan-routing.pkt` (149,838 bytes)
 - `screenshots/phase-03-intervlan-routing.png`
 - `configs/backup/*.cfg` — the 10 changed devices updated
+
+
+---
+
+## 2026-11-30 — Layer 4 attempt 1: HSRP / STP / EtherChannel, and a PT crash
+
+### Honest summary
+
+The layer was configured and almost entirely verified working. Then Packet
+Tracer crashed during a troubleshooting step, **before a `.pkt` snapshot had
+been taken**, and all of it was lost. The newest file on disk is
+`pkt/phase-03-intervlan-routing.pkt`. The layer has to be redone.
+
+**This was my process failure, not bad luck.** CLAUDE.md rule 6 says to
+snapshot after a layer, and I was holding off because the layer was not
+finished — the EtherChannel was still broken and I did not want to record a
+half-working state as complete. That reasoning was right for the *git commit*
+and wrong for the *snapshot*. A `.pkt` file is a safety net, not an assertion
+that the work is done. It is now in the traps list.
+
+### What had been applied and verified before the crash
+
+All nine switches, 100+ commands, none rejected:
+
+| Item | Result |
+|---|---|
+| Rapid PVST+ on all nine | ✅ confirmed (`protocol rstp`) |
+| HQ-CORE1 STP root, VLANs 1/10/20/99/999 | ✅ priority 4097/4106/4116/4195/5095; HQ-ACC3 dethroned |
+| HSRP groups 10/20/99 | ✅ CORE1 Active, CORE2 Standby, VIPs .1/.129/.145, preempt on both |
+| PortFast + BPDU guard | ✅ all access ports on seven switches |
+| DLA-SW1 made Douala root | ✅ priority 4097/4106/4195/5095 |
+| **Open item 3.13 closed** | ✅ HQ-ACC1/2/3 `ip default-gateway 172.16.0.145` |
+| EtherChannel | ❌ see D-25 |
+
+### Preempt on both cores — why the correction mattered
+
+The original plan put `preempt` only on HQ-CORE1, reasoning that preempt on
+the standby would just cause argument. That was wrong, and it was corrected
+before anything was applied.
+
+Preempt only lets a router take over when its priority is **higher** than the
+current active's. HQ-CORE2 at 100 will therefore never preempt HQ-CORE1 at
+110 under normal conditions — so putting preempt on CORE2 costs nothing. But
+once interface tracking is added, a failure on CORE1 drops its priority to 90,
+and at that point **CORE2 can only take over if it has preempt configured**.
+Without it, tracking would detect the failure, lower the priority, and nothing
+would happen. Both cores now have it.
+
+### The EtherChannel investigation
+
+Summarised in D-25 with the evidence. In short: LACP would not bundle even
+with byte-identical member configs on both sides; PAgP bundled; but spanning
+tree did not run over the bundle, producing a layer-2 loop through HQ-ACC3
+that was visible in the MAC tables as both core MACs learned on the wrong
+ports. VLAN 20 (whose only path is the bundle) worked perfectly; VLANs 10 and
+99 (which also cross the access trunks) failed 0/5 between the cores.
+
+### The split-brain, and why it is worth understanding
+
+While the bundle was down, VLAN 20 split into **two separate segments with two
+STP roots and two HSRP actives both answering for 172.16.0.129**.
+
+The cause is a dependency created two layers earlier. In Layer 2 we pruned
+VLAN 20 from the core-to-access trunks, because the servers VLAN has no
+business going down to the access switches (correct, and still correct). The
+consequence is that **the inter-core link is VLAN 20's only path**. VLANs 10
+and 99 survived the outage by going the long way round through an access
+switch; VLAN 20 had nowhere to go.
+
+So pruning a VLAN tightly is a security and hygiene win that quietly makes
+that VLAN wholly dependent on one path. **That is exactly why the inter-core
+link is two physical cables, not one** — and why, with EtherChannel
+unavailable, keeping both cables as trunks with STP failover is not optional.
+It is the thing protecting VLAN 20.
+
+### The crash
+
+To give STP one last chance to build correctly with Po1 already in place, both
+cores were saved and reloaded. HQ-CORE1 reloaded cleanly and Po1 came up.
+Reloading HQ-CORE2 immediately afterwards killed the Packet Tracer process
+outright — no process, no AppImage mount, `~/pt/saves/` empty, no autosave or
+recovery file of any kind.
+
+### Plan for attempt 2
+
+Reopen `pkt/phase-03-intervlan-routing.pkt` and re-apply the layer. The redo
+is faster and cleaner than the original, because the EtherChannel question is
+already answered: go straight to two plain trunks (D-25) and skip the whole
+LACP/PAgP investigation. **Snapshot immediately after the configuration is
+applied**, before any verification that could disturb anything.
