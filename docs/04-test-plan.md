@@ -162,6 +162,8 @@ Three kinds of test, and all three matter:
 | H4b | **Replacement for H4:** one inter-core link forwards, one blocks | `show spanning-tree` on both cores, every VLAN | exactly one of Fa0/23 / Fa0/24 forwarding and the other blocking, per VLAN | `Fa0/23 Root FWD`, `Fa0/24 Altn BLK` on HQ-CORE2, every VLAN | ✅ |
 | H4c 📷 | **Inter-core redundancy** (final config is two plain trunks, no EtherChannel) | on HQ-CORE2 `shutdown` Fa0/23 (the forwarding link) with a continuous VLAN 20 ping CORE1 -> 172.16.0.131 running, then `no shutdown` | Fa0/24 goes `Altn BLK` -> listening -> learning -> `Root FWD` and VLAN 20 recovers. Under **classic PVST+** that transition takes **~30-50 s** (2x15 s forward delay plus detection), so expect roughly that much loss, not a couple of packets. Record the actual number of lost pings. This is the test that proves plain trunks keep the redundancy and lose only the bandwidth aggregation | Shut HQ-CORE2 Fa0/23. Fa0/24 took the Root role immediately but sat in **`Root LIS`** (listening); VLAN 20 ping **0/5**. After the forward-delay walk it reached **`Root FWD`** and VLAN 20 returned to **5/5**. **Outage observed, then recovery, consistent with listening -> learning -> forwarding.** Duration **not measured** - the two pings were discrete and separated by simulated-time fast-forwards, so they prove the transition happened, not how long it took. Restored cleanly | ✅ |
 | H5 | HSRP failover and preemption | shut HQ-CORE1's Fa0/1-3 and Fa0/23-24 with a continuous ping from an HQ VLAN 10 host, then unshut | **HSRP itself fails over in seconds** (hold time 10 s by default), but HQ users lose ~**30-50 s** anyway, because each access switch must walk its blocked Gi0/2 through listening -> learning -> forwarding under classic PVST+ before traffic can reach HQ-CORE2 at all. The two timers are independent and the slower one dominates. On restore, `preempt` returns the Active role to HQ-CORE1. Record lost ping counts for both directions of the change | Shut HQ-CORE1 Fa0/1-3 and Fa0/23-24. HQ-CORE2 became **Active on all three groups** and STP root; HQ-ACC1 `Gi0/2` moved `Altn BLK` -> **`Root FWD`**; CORE2 reached ACC1 (.148) and ACC3 (.150) 3/5 (first packets ARP). On restore, **preempt returned HQ-CORE1 to Active on all three groups** and to STP root. Failover and preemption both confirmed; **outage duration not measured** - see F2 | ✅ |
+| H6 | HSRP tracking on the cores | shut HQ-CORE1 Gi0/1, check `show standby brief` on both cores; then `no shutdown` | CORE1 drops 105 -> **95**, CORE2 (100) preempts and becomes **Active** for groups 10/20/99. On restore CORE1 returns to **105** and preempts back | Confirmed during the build: with HQ-R1's Gi0/1 still down, CORE1 showed **Pri 95**; once HQ-R1 was configured and the link came up, CORE1 returned to **Pri 105** and Active. Dedicated shut/no-shut run still to do | ⚠️ |
+| H7 | DMZ HSRP group 30 | `show standby brief` on HQ-R1/R2; then shut HQ-R1 G0/0 and recheck | HQ-R1 **Active** (105), HQ-R2 Standby (100), VIP 172.16.0.177. On shutting G0/0, HQ-R1 drops to 95 and HQ-R2 takes over | HQ-R1 **Active, Pri 105**, Standby 172.16.0.179, VIP 172.16.0.177 confirmed. Failover run still to do | ⚠️ |
 
 Layer 4 verdict: **all tests pass**, with two design items recorded as PT
 limitations rather than silently dropped - Rapid PVST+ (D-04 amendment) and
@@ -181,15 +183,15 @@ proxy does - it just proves it for real traffic between real hosts. Logged as **
 
 | # | Test | How | Expected | Actual | Status |
 |---|---|---|---|---|---|
-| W1 | Each router reaches its ISP next hop | ping from HQ-R1 → 203.0.113.1, HQ-R2 → .5, DLA-R1 → .9, BAF-R1 → .13 | 4/4 or 5/5 each (first packet may be ARP) | | ⬜ |
-| W2 | The provider backbone works | ping ISP-A → 203.0.113.18 | replies; a traceroute from HQ-R1 to BAF-R1's public address goes via ISP-A then ISP-B | | ⬜ |
+| W1 | Each router reaches its ISP next hop | ping from HQ-R1 → 203.0.113.1, HQ-R2 → .5, DLA-R1 → .9, BAF-R1 → .13 | 4/4 or 5/5 each (first packet may be ARP) | DLA-R1 -> 203.0.113.9 **5/5**; BAF-R1 -> 203.0.113.10 (across both ISPs) **4/5**, first packet ARP | ✅ |
+| W2 | The provider backbone works | ping ISP-A → 203.0.113.18 | replies; a traceroute from HQ-R1 to BAF-R1's public address goes via ISP-A then ISP-B | BAF-R1 -> 203.0.113.2 reaches HQ-R1 across ISP-B and ISP-A; provider backbone static routes working | ✅ |
 
 ### Layer 6 — Routing
 
 | # | Test | How | Expected | Actual | Status |
 |---|---|---|---|---|---|
-| R1 | OSPF neighbours are FULL over the tunnels | `show ip ospf neighbor` on HQ-R1, HQ-R2, DLA-R1, BAF-R1 | each HQ router has 2 neighbours, each branch router has 2; every state **FULL** | | ⬜ |
-| R2 | Remote routes point through the tunnels | `pt_read_routes` / `show ip route` | HQ learns 172.16.1.0/26, .64/29, .128/27, .160/29 as **O**, next hop a tunnel address (172.16.2.10/.14/.18/.22), *not* an ISP address | | ⬜ |
+| R1 | OSPF neighbours are FULL over the tunnels | `show ip ospf neighbor` on HQ-R1, HQ-R2, DLA-R1, BAF-R1 | each HQ router has 2 neighbours, each branch router has 2; every state **FULL** | **Partially met.** HQ adjacencies all FULL: HQ-CORE1 <-> HQ-R1 (Gi0/1) and HQ-CORE1 <-> HQ-CORE2 **over Vlan99** (D-26); HQ-CORE2 <-> HQ-R2 and <-> HQ-CORE1. Branch routers show **no neighbours** - correct, their adjacency to HQ forms over the tunnels, which do not exist yet | ⚠️ |
+| R2 | Remote routes point through the tunnels | `pt_read_routes` / `show ip route` | HQ learns 172.16.1.0/26, .64/29, .128/27, .160/29 as **O**, next hop a tunnel address (172.16.2.10/.14/.18/.22), *not* an ISP address | **Partially met.** Cores have OSPF routes to the DMZ (172.16.0.176 via 172.16.2.1), to both edge routers' links and loopbacks, and **two O*E2 default routes** (via HQ-R1 and via HQ-CORE2). Branch prefixes not yet learned - pending tunnels | ⚠️ |
 
 ### Layer 7 — VPN tunnels
 
@@ -238,7 +240,7 @@ is *failure*, and that failure is the proof.
 
 | # | Test | How | Expected | Actual | Status |
 |---|---|---|---|---|---|
-| N1 📷 | The public site is reachable from the internet, both ways in | from INTERNET-PC: `http://203.0.113.2` then `http://203.0.113.6` | the SRV-WEB page loads via **both** edge routers — static NAT works and the site survives losing one | | ⬜ |
+| N1 📷 | The public site is reachable from the internet, both ways in | from INTERNET-PC: `http://203.0.113.2` then `http://203.0.113.6` | **.2 loads the page. .6 does NOT load while HQ-R1 is DMZ-active, and that is correct** - asymmetric NAT, see D-27. To test .6, fail HQ-R1 over first so HQ-R2 becomes DMZ-active | | ⬜ |
 | N2 | Private addresses are unreachable from outside | from INTERNET-PC: ping 172.16.0.180, 172.16.0.132, 172.16.0.2 | **all fail** — private addresses are not routable from the internet | | ⬜ |
 | N3 | PAT translations exist | browse out from HQ-PC01 and DLA-PC01, then `show ip nat translations` on HQ-R1 and DLA-R1 | entries showing the inside private address and port mapped to the router's public address and a different port | | ⬜ |
 

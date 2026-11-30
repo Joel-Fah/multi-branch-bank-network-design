@@ -1231,6 +1231,103 @@ It is a quiet failure mode and it is in the test plan as R1.
 
 ---
 
+## D-27 — Only 203.0.113.2 is published as the website address
+
+**What we chose**
+
+The public website is published on **203.0.113.2** (HQ-R1). 203.0.113.6
+(HQ-R2) carries the same static NAT entry, but it is the address the site is
+reached on **after a failover**, not a second simultaneously usable address.
+
+**Why — the asymmetry nobody notices until it breaks**
+
+The DMZ has an HSRP pair (group 30, VIP 172.16.0.177, HQ-R1 active). SRV-WEB
+has **one** default gateway: the VIP. So every reply it sends leaves through
+whichever router is HSRP active, and that router translates the reply to
+**its own** public address.
+
+Now follow a visitor who connects to 203.0.113.6 while HQ-R1 is active:
+
+1. The request arrives at HQ-R2, which translates it and forwards it to
+   SRV-WEB.
+2. SRV-WEB replies to its default gateway — the VIP — which is **HQ-R1**.
+3. HQ-R1 translates the reply to **203.0.113.2** and sends it out.
+4. The visitor receives a packet from 203.0.113.2 for a session they opened
+   to 203.0.113.6, does not recognise it, and drops it.
+
+The connection fails, and it fails in the most annoying way possible: the
+request reaches the server, the server answers, and the browser still times
+out. This is **asymmetric NAT** — the traffic goes out by a different path
+from the one it came in by, and NAT makes the two paths visibly different.
+
+**What we do about it**
+
+Publish **one** address, 203.0.113.2. DNS and any documentation point there.
+The second entry on HQ-R2 exists so that when HQ-R1 fails, the DMZ HSRP group
+makes HQ-R2 active and the site becomes reachable on 203.0.113.6 — at which
+point .2 is unreachable anyway, because the router owning it is down. The two
+addresses are **alternatives in time, not in parallel**.
+
+**Other options we considered**
+
+- **Publish both** and let clients try either. Rejected: half of them fail
+  for the reason above.
+- **Round-robin DNS across both.** Same failure, intermittently, which is
+  worse than consistently.
+- **One address shared between the routers** at the public edge. Correct in
+  principle and not possible here: the two routers face different ISPs with
+  different /30s.
+
+**What a real deployment would do**
+
+Either take a provider-independent address block and advertise it with BGP
+from both edges, so one address genuinely works through either path, or put
+both servers behind a load balancer with a single virtual address. Both are
+out of scope and both are the right answer.
+
+**Test impact:** N1's expected result changes. It was "the page loads via
+.2 and via .6". It becomes: **.2 loads; .6 does not load while HQ-R1 is
+active, and that is correct.** Reaching the site on .6 is tested by failing
+HQ-R1 over first.
+
+---
+
+## D-28 — Single-area OSPF, so the summary routes are not used yet
+
+**What we chose**
+
+All of OSPF is in **area 0**. The per-site summary routes designed in
+docs/01 §7 are not configured.
+
+**Why**
+
+Route summarisation in OSPF happens at an **area boundary** — an ABR
+summarising one area's routes before advertising them into another. With
+every router in area 0 there is no boundary, so there is nowhere for a
+summary to be created. Every router carries every prefix.
+
+With six routers and about a dozen prefixes that is completely fine. Multiple
+areas would add ABRs, area types and more ways to get it wrong, for no
+benefit at this size.
+
+**Why the summaries were still worth designing**
+
+Because the addressing has to support them *before* you need them, and it
+cannot be retrofitted. docs/01 gives each site one contiguous block —
+172.16.0.0/24 for HQ, 172.16.1.0/25 for Douala, 172.16.1.128/25 for
+Bafoussam — specifically so that each site *can* be expressed as a single
+route. That property is now available whenever it is wanted:
+
+- make each site its own OSPF area and summarise at the ABR, or
+- keep single-area OSPF and use static summary routes at the edges.
+
+Neither is possible if the addressing is scattered, and no amount of routing
+configuration fixes scattered addressing later. **The summary design is the
+part that had to be right now; using it is a change we can make at any
+time.** Listed as a future improvement.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.

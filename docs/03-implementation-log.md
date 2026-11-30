@@ -1070,3 +1070,122 @@ failure once DHCP is working.
 startup-config split across five lines, the same way the allowed-VLAN list
 is. The device is configured correctly; the export cannot be pasted back.
 Same root cause as the trunk quirk already in the traps list.
+
+---
+
+## 2026-11-30 — Layers 5 and 6: ISP, WAN addressing and OSPF
+
+Done together, because OSPF needs the WAN addressing underneath it.
+**10 devices**, HQ-CORE1 first as a canary, `.pkt` snapshot taken immediately
+after configuration and before verification.
+
+### Headline result
+
+`pt_health_check`: **`healthy: true`, `down_links: []`**. Every one of the 36
+links is up, including all **11 router links** that had been administratively
+down since Layer 1.
+
+### HSRP tracking: PT only accepts the bare form, and that changed a priority
+
+The plan was `standby <grp> track GigabitEthernet0/1 decrement 20`. Testing
+on the canary:
+
+| Syntax | Result |
+|---|---|
+| `standby 10 track Gi0/1 decrement 20` | rejected, caret on `decrement` |
+| `standby 10 track Gi0/1 20` | rejected, caret on `20` |
+| `standby 10 track Gi0/1` | **accepted** |
+
+So PT supports only the bare form, which uses the **default decrement of 10**.
+
+That matters. With HQ-CORE1 at 110 and HQ-CORE2 at 100, a tracked failure
+would take CORE1 to exactly **100 — a tie**. IOS breaks an HSRP priority tie
+by the higher IP address, and HQ-CORE2 happens to hold the higher address in
+all three groups (.3, .131, .147), so it *would* take over — but only by
+winning a tiebreak that nobody designed and that nothing in the
+configuration expresses. A design should not depend on which switch got the
+larger address.
+
+**HQ-CORE1 was therefore set to priority 105**, keeping HQ-CORE2 at 100.
+105 − 10 = 95, which is unambiguously below 100, so the outcome is decided by
+the design rather than by an accident of addressing.
+
+**Tracking proved itself during the build, by accident.** After configuring
+HQ-CORE1 but before configuring HQ-R1, `show standby brief` showed:
+
+```
+Vl10   10   95  P Active   local   172.16.0.3   172.16.0.1
+```
+
+Priority **95**, not 105 — because HQ-R1's Gi0/1 was still shut from Layer 1,
+so the tracked interface was down and the decrement had already applied. Once
+HQ-R1 was configured and the link came up, it returned to **105**. That is
+the decrement value confirmed empirically, not from documentation.
+
+### What the verification showed
+
+| Check | Result |
+|---|---|
+| All 11 router links up | ✅ `down_links: []` |
+| Public reachability across both ISPs | ✅ BAF-R1 → 203.0.113.2 and → 203.0.113.10 |
+| CORE1 ↔ CORE2 OSPF | ✅ **FULL over Vlan99** — D-26 working as designed |
+| Core ↔ edge OSPF | ✅ CORE1↔R1 and CORE2↔R2 FULL over Gi0/1 |
+| Default route on the cores | ✅ two `O*E2 0.0.0.0/0`, via HQ-R1 and via HQ-CORE2 |
+| Route to the DMZ | ✅ `O 172.16.0.176 [110/2] via 172.16.2.1` |
+| DMZ HSRP group 30 | ✅ HQ-R1 Active (105), HQ-R2 Standby, VIP .177 |
+| Core HSRP | ✅ CORE1 Active at 105 on all three groups |
+
+The cores having **two** default routes is worth noticing: one directly from
+HQ-R1 and one from HQ-CORE2 which learned it from HQ-R2. That is the
+redundancy actually visible in a routing table.
+
+### R1 and R2 recorded as partially met
+
+Both are written in docs/04 as tests of adjacencies and routes **over the
+tunnels**, which do not exist yet. The HQ half is fully met; the branch half
+cannot be until the VPN layer. Marked ⚠️ rather than passed, because marking
+them green would be claiming something untested.
+
+Branch routers correctly show **no OSPF neighbours**. They have their LANs
+and loopbacks in OSPF and nobody to tell.
+
+### Three notes carried forward
+
+**For the NAT layer:** ISP-B will need `ip route 198.51.100.0 255.255.255.0
+203.0.113.17` once INTERNET-PC exists behind ISP-A, or replies to the test
+host will have no way back. Written into `configs/backup/ISP-B.cfg` as a TODO
+comment so it is visible where the work happens.
+
+**For the VPN layer:** the branch routers' static default routes (`ip route
+0.0.0.0 0.0.0.0 <ISP>`, administrative distance 1) must **not** be removed
+once OSPF starts advertising a default over the tunnels. The tunnel's own
+destination is reached *via* the default route; if the default were learned
+through the tunnel, the tunnel would depend on itself — recursive routing,
+and the tunnel flaps up and down forever. AD 1 keeps the static default
+preferred over anything OSPF offers. Noted in both branch config backups.
+
+**On summarisation:** single-area OSPF has no area boundary, so the per-site
+summary routes from docs/01 are not in use. Written up as D-28 — the point
+being that the *addressing* had to support summarisation now, because that
+cannot be retrofitted, while actually using it is a change available at any
+time.
+
+### A design problem found while writing the NAT notes
+
+Writing up the DMZ HSRP pair surfaced something that would have failed
+confusingly in testing: **only 203.0.113.2 can serve the website at any one
+time.** SRV-WEB has one default gateway (the DMZ VIP), so its replies always
+leave via whichever router is HSRP active, translated to *that* router's
+public address. A visitor using .6 while HQ-R1 is active gets a reply from
+.2 and drops it.
+
+Written up as D-27, and N1's expected result changed **before** testing:
+.2 loads, .6 does not while HQ-R1 is active, and reaching the site on .6 is
+tested by failing HQ-R1 over first.
+
+### Still to do
+
+- **H6**: dedicated shut/no-shut of HQ-CORE1 Gi0/1 to demonstrate tracking
+  deliberately rather than incidentally.
+- **H7**: DMZ group 30 failover (shut HQ-R1 G0/0).
+- Both are recorded ⚠️ in docs/04 with what has already been observed.
