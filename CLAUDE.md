@@ -21,11 +21,11 @@ services, automatic IP allocation, secure remote connectivity, HQ redundancy.
 - Servers in their own VLAN; public web server in a DMZ with static NAT;
   extended ACLs limit branch access to required services only.
 - Remote connectivity: SSH-only management + management VLAN (baseline).
-  Teleworker remote-access VPN: TO BE DECIDED.
+  Teleworker remote-access VPN: designed on paper, NOT built (D-23).
 - Devices: Cisco 2911 routers (enable securityk9 license for IPsec),
   3560-24PS core multilayer switches, 2960-24TT access, Server-PT servers.
-- Number of PCs placed per VLAN: TO BE DECIDED (full count vs representative
-  sample, pending lecturer's answer). Subnets are sized for the full count
+- Number of PCs placed per VLAN: 2 representative PCs per access switch,
+  plus HQ-ADMIN (D-24). Subnets are sized for the full 110 computers
   regardless.
 
 ## Rules for working with me

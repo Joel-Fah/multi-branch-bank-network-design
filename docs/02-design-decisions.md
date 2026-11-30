@@ -7,8 +7,11 @@ Every decision below uses the same three headings:
 - **Why we chose this**
 
 A decision without a justification is worth no marks, so nothing goes in here
-without the third part filled in. Items marked **TO DISCUSS** are not decided
-yet — I need to settle them before the layer that depends on them gets built.
+without the third part filled in.
+
+**No decisions are still open.** The two that were marked TO DISCUSS — the
+teleworker VPN and how many PCs to place — were settled with my tutor and are
+now D-23 and D-24. D-07 and D-10 point at them.
 
 ---
 
@@ -252,12 +255,10 @@ A separate management VLAN means normal users are not even on the same
 broadcast domain as the switch and router management addresses, so reaching the
 management plane requires crossing a router where we can filter it.
 
-**TO DISCUSS** — teleworker remote-access VPN. The requirement mentions secure
-remote connectivity, and I am not yet sure whether that means "administrators
-manage the kit securely" (which SSH plus the management VLAN already covers) or
-"an employee at home can connect into the bank network" (which needs a
-remote-access VPN on top). This is question 2 in docs/00-requirements.md. I
-need the lecturer's answer before the remote-access layer is built.
+**Resolved.** The teleworker remote-access VPN is designed on paper but not
+built — see **D-23**. SSH-only management from the admin subnet, plus the
+encrypted site-to-site tunnels, is what answers the "secure remote
+connectivity" requirement in the delivered build.
 
 ---
 
@@ -320,18 +321,8 @@ we dropped it.
 
 ## D-10 — How many PCs to actually place
 
-**TO DISCUSS.**
-
-The design is sized for the real numbers: 60 PCs at HQ, 30 at Douala, 20 at
-Bafoussam. What is not decided is whether we draw all 110 PCs in Packet Tracer
-or place a representative handful per VLAN (say 2–3) to keep the file readable.
-
-This is question 1 in docs/00-requirements.md, waiting on the lecturer.
-
-Either way it changes nothing about the addressing: the subnets are sized for
-the full count regardless, because the plan has to be correct for the real
-bank, not for the drawing. Placing fewer PCs is only a simplification of the
-diagram.
+**Resolved — see D-24.** Two representative PCs per access switch, plus
+HQ-ADMIN. The subnets remain sized for all 110 computers.
 
 ---
 
@@ -912,6 +903,96 @@ VLAN 998 exists only to keep them apart.
 
 Shutting the port down as well is belt and braces: if someone later re-enables
 a port without thinking, it is still in a VLAN that goes nowhere.
+
+---
+
+## D-23 — Teleworker VPN: designed on paper, not built
+
+**What we chose**
+
+The remote-access (teleworker) VPN is fully designed and reserved for, but
+not configured. "Secure remote connectivity" is delivered by SSH-only
+management from the admin subnet plus the encrypted site-to-site tunnels.
+
+**Other options we considered**
+
+- Build the teleworker VPN as well, and leave another layer unfinished.
+- Drop the idea entirely and claim SSH alone answers the requirement.
+
+**Why we chose this**
+
+The requirement says "secure remote connectivity" and does not say who is
+connecting. Both readings are legitimate (docs/00 §4.2), so we decided not to
+guess and not to pretend.
+
+What is actually built covers the reading that the rest of the design depends
+on: administrators reach the equipment over SSH only, with named accounts,
+from a dedicated management VLAN, and the MGMT-ONLY ACL refuses a session
+from anywhere else. Branch staff reach the central services over tunnels that
+are encrypted, integrity-protected and authenticated. Nothing travels in
+clear.
+
+What is designed and ready rather than built:
+
+- the address pool **172.16.0.160/28** is reserved and appears in docs/01 §6,
+  so no other subnet can take it;
+- the SERVERS-PROTECT line
+  `permit tcp 172.16.0.160 0.0.0.15 host 172.16.0.132 eq 443`
+  is already written, so teleworkers get HTTPS to the application and
+  nothing else — deliberately stricter than staff on the LAN, who also get
+  port 80;
+- docs/08 Part 7 already specifies the crypto that a remote-access tunnel
+  would reuse.
+
+So enabling it later is configuration, not redesign. That is the difference
+between "out of scope" and "not thought about", and it is the distinction we
+want the report to show.
+
+We rejected building it because the project's remaining layers — HSRP, WAN,
+routing, tunnels, DHCP, services, NAT, ACLs, hardening — are the ones the
+requirements actually name, and a half-finished extra feature would be worth
+less than a finished core. It is the **first extension if time allows**.
+
+---
+
+## D-24 — Two representative PCs per access switch
+
+**What we chose**
+
+Each access switch gets **2 PCs**: HQ-PC01–06 across HQ-ACC1–3, DLA-PC01–04
+across DLA-SW1–2, BAF-PC01–02 on BAF-SW1. Plus HQ-ADMIN in the management
+VLAN (D-18) and INTERNET-PC outside the bank. Twelve user PCs on the canvas
+representing 110 real computers.
+
+**Other options we considered**
+
+- Place all 110 PCs.
+- Place one PC per switch.
+
+**Why we chose this**
+
+Placing 110 PCs would prove nothing that 12 do not. Every PC on a given access
+switch is in the same VLAN, gets its address from the same DHCP pool, uses the
+same gateway and is covered by the same ACLs. The 61st PC on HQ-ACC1 exercises
+no code path the first two did not. What it would do is make the topology
+unreadable, slow the simulation, and turn every configuration change into 110
+edits.
+
+**Two per switch rather than one** is the deliberate part. One PC per switch
+cannot demonstrate that two hosts in the same VLAN on the same switch reach
+each other at layer 2 without touching a router, and it leaves nothing to
+compare when something only half works. Two gives a within-VLAN test on every
+switch for the cost of one extra icon.
+
+**The subnets are still sized for the full count**, and in fact for more: HQ
+users are sized for 72 possible hosts (3 switches × 24 ports) plus 3 HSRP
+addresses, not for 60. The addressing has to be correct for the real bank, not
+for the drawing. Reducing the icons is a simplification of the *diagram* only,
+and it changes no mask, no pool and no ACL.
+
+**Stated plainly for the report:** the Packet Tracer file shows 12 user PCs;
+the design supports 110 and has headroom beyond that. Those are two different
+numbers and both are deliberate.
 
 ---
 

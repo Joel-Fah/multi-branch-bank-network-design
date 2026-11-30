@@ -266,6 +266,25 @@ These are documentation addresses standing in for real public ones. All /30.
 | BAF-R1 ↔ ISP-B | 203.0.113.12/30 | .13 (ISP-B G0/1) | .14 (BAF-R1 G0/0) |
 | ISP-A ↔ ISP-B | 203.0.113.16/30 | .17 (ISP-A G0/2) | .18 (ISP-B G0/2) |
 
+### The rest of the internet — 198.51.100.0/24
+
+One more documentation range (RFC 5737) stands in for "somewhere out on the
+internet", so that NAT and the DMZ rules can be tested from a host that is
+genuinely outside the bank rather than pretending.
+
+| Device | Interface | Address | Notes |
+|---|---|---|---|
+| ISP-A | Gi0/0/0 | 198.51.100.1/24 | on an added HWIC-1GE-SFP + GLC-T, slot 0/0 |
+| INTERNET-PC | Fa0 | 198.51.100.10/24 | external test host, gateway 198.51.100.1 |
+
+Why a third range and not more of 203.0.113.0/24: keeping them separate makes
+the roles obvious at a glance. **203.0.113.0/24 is the link between us and the
+provider**; **198.51.100.0/24 is the world beyond the provider**. A packet
+with a 198.51.100.x address is one that has genuinely left our ISP, which is
+exactly what a NAT test needs to prove.
+
+Neither range overlaps 172.16.0.0/22, and neither overlaps the other.
+
 ### Summary routes
 
 This is the payoff for giving each site one contiguous block. Instead of

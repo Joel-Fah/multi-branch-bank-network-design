@@ -126,38 +126,130 @@ cache miss, not a fault** — the first packet is lost while the MAC is
 resolved. A genuine failure is all dots, repeatably.
 
 
-## Layer 4 — HSRP / STP / EtherChannel
+## Step 8 — Full test plan for the remaining layers
 
-> Placeholder.
+Written **before** any of it is run. Every row has its expected result filled
+in now; the actual column gets written in as each test is done. Deciding what
+"correct" looks like in advance is the whole point — otherwise a test quietly
+becomes "whatever the network happened to do".
 
-## Layer 5 — ISP and WAN addressing
+Three kinds of test, and all three matter:
 
-> Placeholder.
+- **Positive** — the thing that should work, works.
+- **Negative** — the thing that should be blocked, *is* blocked. A security
+  control nobody tried to break is not evidence of anything.
+- **Failover** — the redundancy actually takes over when something dies.
+  Redundancy that has never been tested is a guess.
 
-## Layer 6 — Routing
+📷 = **screenshot required** for the report.
 
-> Placeholder.
+---
 
-## Layer 7 — VPN tunnels
+### Layer 4 — HSRP / STP / EtherChannel
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| H1 | HSRP roles are right | `show standby brief` on both cores | HQ-CORE1 **Active** and HQ-CORE2 **Standby** for VLAN 10, 20 and 99; virtual IPs .1, .129, .145 | | ⬜ |
+| H2 | STP root is HQ-CORE1 | `show spanning-tree` / `pt_read_stp` | HQ-CORE1 is root for every VLAN; HQ-ACC3 is no longer root | | ⬜ |
+| H3 | Access uplinks to Core 2 are blocking | `pt_read_stp` on HQ-ACC1–3 | Gi0/1 (to CORE1) forwarding, Gi0/2 (to CORE2) **blocking** on each | | ⬜ |
+| H4 📷 | EtherChannel is bundled | `show etherchannel summary` | Po1 up, Fa0/23 and Fa0/24 both **P** (bundled); STP sees one logical link, neither cable blocked | | ⬜ |
+| H5 | HSRP failover and preemption | shut HQ-CORE1's uplinks; ping from a PC throughout; then unshut | HQ-CORE2 becomes Active within a few seconds, a handful of pings lost at most; when CORE1 returns, **preempt** gives it the Active role back | | ⬜ |
 
-## Layer 8 — DHCP
+### Layer 5 — ISP and WAN addressing
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| W1 | Each router reaches its ISP next hop | ping from HQ-R1 → 203.0.113.1, HQ-R2 → .5, DLA-R1 → .9, BAF-R1 → .13 | 4/4 or 5/5 each (first packet may be ARP) | | ⬜ |
+| W2 | The provider backbone works | ping ISP-A → 203.0.113.18 | replies; a traceroute from HQ-R1 to BAF-R1's public address goes via ISP-A then ISP-B | | ⬜ |
 
-## Layer 9 — Server services
+### Layer 6 — Routing
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| R1 | OSPF neighbours are FULL over the tunnels | `show ip ospf neighbor` on HQ-R1, HQ-R2, DLA-R1, BAF-R1 | each HQ router has 2 neighbours, each branch router has 2; every state **FULL** | | ⬜ |
+| R2 | Remote routes point through the tunnels | `pt_read_routes` / `show ip route` | HQ learns 172.16.1.0/26, .64/29, .128/27, .160/29 as **O**, next hop a tunnel address (172.16.2.10/.14/.18/.22), *not* an ISP address | | ⬜ |
 
-## Layer 10 — NAT and ACLs
+### Layer 7 — VPN tunnels
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| V1 | ISAKMP phase 1 is up | `show crypto isakmp sa` on HQ-R1 | one SA per peer, state **QM_IDLE** | | ⬜ |
+| V2 | IPsec phase 2 is encrypting | `show crypto ipsec sa`, then generate traffic and look again | `#pkts encaps` and `#pkts decaps` both **increasing** — not stuck at 0 | | ⬜ |
+| V3 📷 | The traffic really is encrypted | Simulation mode: send a PDU branch → HQ and inspect it on the ISP link | on the ISP hop the packet shows as **ESP** only — no readable inner IP header, no ICMP detail | | ⬜ |
+| V4 📷 | Tunnel failover to HQ-R2 | shut HQ-R1's G0/0; ping branch → SRV-APP throughout | traffic reconverges onto the HQ-R2 tunnel; OSPF re-converges; the session recovers after a short loss | | ⬜ |
 
-## Layer 11 — Hardening and SSH
+### Layer 8 — DHCP
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| D1 | HQ DHCP through the relay | set HQ-PC01/02 to DHCP, `ipconfig /all` | address in **172.16.0.6 – .126**, mask 255.255.255.128, gateway **172.16.0.1** (the HSRP VIP, not .2 or .3), DNS 172.16.0.134 | | ⬜ |
+| D2 | Douala DHCP from the local router | DLA-PC01–04 | address in **172.16.1.6 – .62**, mask /26, gateway 172.16.1.1, DNS 172.16.0.134 | | ⬜ |
+| D3 | Bafoussam DHCP from the local router | BAF-PC01–02 | address in **172.16.1.134 – .158**, mask /27, gateway 172.16.1.129, DNS 172.16.0.134 | | ⬜ |
 
-## Layer 12 — Remote access
+### Layer 9 — Server services
 
-> Placeholder.
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| S1 | The application is reachable by name from every site | browse `http://app.bank.internal` from HQ-PC01, DLA-PC01, BAF-PC01 | the SRV-APP page loads at all three | | ⬜ |
+| S2 📷 | DNS resolves the public site internally | `nslookup www.bank.internal` from a user PC | returns **172.16.0.180** — the private DMZ address, not a public one (docs/07 §4) | | ⬜ |
+| S3 | Syslog is being collected | make a change on a switch, check SRV-NET's syslog | the event appears, from the right hostname | | ⬜ |
+| S4 | NTP is synchronised | `show ntp status` / `show clock` on several devices | clocks agree with SRV-NET; `show ntp associations` shows the server | | ⬜ |
+
+### Layer 10 — NAT and ACLs
+
+These are mostly **negative** tests. The expected result for several of them
+is *failure*, and that failure is the proof.
+
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| A1 📷 | Branch PC **cannot ping** SRV-APP, but the browser works | from DLA-PC01: `ping 172.16.0.132`, then browse it | **ping fails**, page loads. Only HTTP/HTTPS is permitted; ICMP from user VLANs is not (docs/08 §2.4) | | ⬜ |
+| A2 📷 | Users cannot reach the database | from HQ-PC01 and DLA-PC01: ping and browse 172.16.0.133 | **both fail** at every site — D-16 isolation | | ⬜ |
+| A3 | The application **can** reach the database | from SRV-APP: ping 172.16.0.133 | succeeds — same VLAN, switched, never crosses the ACL | | ⬜ |
+| A4 | Administrators may ping the servers | from HQ-ADMIN: ping .132, .133, .134 | all succeed — the one ICMP permit | | ⬜ |
+| A5 📷 | SSH works from the admin PC only | SSH to a switch from HQ-ADMIN, then from HQ-PC01 | from HQ-ADMIN: login prompt, access granted. From HQ-PC01: **refused by MGMT-ONLY before any password** | | ⬜ |
+| A6 | Telnet is dead everywhere | telnet to any device from HQ-ADMIN | **refused** — `transport input ssh` | | ⬜ |
+| A7 | The DMZ is contained | from SRV-WEB: ping 172.16.0.133 and 172.16.0.146 | **both fail** — DMZ-IN rule 2. A compromised web server reaches nothing inside | | ⬜ |
+| A8 | Port security err-disables a port | connect a second MAC to a secured access port | port goes **err-disabled**, violation counter increments, log entry raised (D-21) | | ⬜ |
+| A9 | Unused ports are parked and dead | `show vlan brief`, `show interfaces status` | every unused port in **VLAN 998 PARKING** and administratively down; no spare port in VLAN 1 or VLAN 999 (D-22) | | ⬜ |
+
+### Layer 10 — NAT, from outside
+
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| N1 📷 | The public site is reachable from the internet, both ways in | from INTERNET-PC: `http://203.0.113.2` then `http://203.0.113.6` | the SRV-WEB page loads via **both** edge routers — static NAT works and the site survives losing one | | ⬜ |
+| N2 | Private addresses are unreachable from outside | from INTERNET-PC: ping 172.16.0.180, 172.16.0.132, 172.16.0.2 | **all fail** — private addresses are not routable from the internet | | ⬜ |
+| N3 | PAT translations exist | browse out from HQ-PC01 and DLA-PC01, then `show ip nat translations` on HQ-R1 and DLA-R1 | entries showing the inside private address and port mapped to the router's public address and a different port | | ⬜ |
+
+### Failover — the whole-path tests
+
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| F1 📷 | Power off HQ-R1 | power it off with a continuous ping branch → SRV-APP running | traffic moves to the HQ-R2 tunnel; the branch keeps reaching the application after a short reconvergence | | ⬜ |
+| F2 | Power off HQ-CORE1 | power it off with a continuous ping HQ-PC01 → SRV-APP running | HSRP makes HQ-CORE2 active, STP reconverges, the access switches' blocked uplinks come into use; the PC keeps working | | ⬜ |
+
+---
+
+### Why F1 and F2 are the two that matter most
+
+Every other test checks that something was configured. These two check that
+the **redundancy requirement** (R5 in docs/00) is actually met — and
+redundancy is the one thing you cannot verify by reading a configuration. A
+design with two of everything that has never been failed over is a design with
+two of everything and an untested assumption.
+
+F2 is also where open item **3.13** gets proved or exposed: if the access
+switches are still pointing at 172.16.0.146 instead of the HSRP VIP .145,
+their management reachability dies with HQ-CORE1, and this is the test that
+would catch it.
+
+### Screenshots required
+
+H4, V3, V4, S2, A1, A2, A5, N1, F1 — nine in total. Chosen because each shows
+something a sentence cannot: a bundled EtherChannel, an ESP packet with no
+readable payload, a failover in progress, DNS returning the private address, a
+ping failing while a browser succeeds, a database refusing a user, SSH refused
+by source, the public site loading from outside, and traffic surviving a dead
+router.
+
+---
+
