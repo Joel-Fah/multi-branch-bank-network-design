@@ -55,7 +55,35 @@ ports.
 
 ## Layer 2 — VLANs and trunks
 
-> Placeholder.
+Run 2026-11-30. Snapshot: `pkt/phase-02-vlans-trunks.pkt`.
+
+| # | Test | Command / action | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| 2.1 | All IOS commands accepted | `pt_cli` per switch | no rejected lines | 200 commands across 9 switches, 0 rejected | ✅ |
+| 2.2 | VLANs exist with the right names | `pt_read_vlans` ×9 | 10 USERS, 20 SERVERS, 30 DMZ, 99 MANAGEMENT, 999 NATIVE-UNUSED where planned | all correct on all 9 | ✅ |
+| 2.3 | Access ports in the right VLAN | `pt_read_vlans` ×9 | per the port map | HQ-ACC Fa0/1-20 → 10; cores Fa0/10-11 / Fa0/10 → 20; DMZ Fa0/1,2,10 → 30; DLA Fa0/1-15 → 10; BAF Fa0/1-20 → 10 | ✅ |
+| 2.4 | Spare ports untouched | `pt_read_vlans` | spares left in VLAN 1 | HQ/BAF Fa0/21-24, DLA Fa0/16-24 still VLAN 1 | ✅ |
+| 2.5 | Trunks up with native VLAN 999 | `pt_read_vlans` | every trunk native 999 | 5+5 on cores, 2 per HQ access switch, 2 on DLA-SW1, 1 each on DLA-SW2 and BAF-SW1 — all native 999 | ✅ |
+| 2.6 | HQ-DMZ-SW has no trunks | `pt_read_vlans` | 0 trunk ports, no VLAN 999 | 0 trunks, VLAN 30 only | ✅ |
+| 2.7 | No port stranded in a missing VLAN | `pt_read_vlans` | `ports_in_missing_vlan` empty | empty on all 9 | ✅ |
+| 2.8 | Per-VLAN STP instances exist | `pt_read_stp` | one instance per VLAN per switch | instances for 1/10/99/999 (+20 on cores, 30 on DMZ) | ✅ |
+| 2.9 | VLAN 20 pruned to the cores only | `pt_read_stp` | only HQ-CORE1/2 have a VLAN 20 instance; single root | root HQ-CORE1, CORE2 root port Fa0/23; no access switch has VLAN 20 | ✅ |
+| 2.10 | VLAN 30 isolated to the DMZ | `pt_read_stp` | only HQ-DMZ-SW | HQ-DMZ-SW is its own root, 1 port | ✅ |
+| 2.11 | 3560 vs 2960 trunk syntax | config backups | encapsulation line on 3560s only | present on both cores, absent on all 2960s | ✅ |
+| 2.12 | Configs backed up | `configs/backup/` | one file per switch | 9 files | ✅ |
+
+Layer 2 verdict: all pass. Carried forward unchanged from Layer 1 and still to
+be fixed in the HSRP/STP/EtherChannel layer:
+
+- **HQ-ACC3 is the STP root** for VLANs 1/10/99/999 at HQ, on lowest MAC. It
+  should be HQ-CORE1, aligned with the HSRP active device.
+- **One CORE1-CORE2 cable is blocked** by STP, pending EtherChannel.
+- Multiple roots per VLAN across sites, because the router links are still
+  down and the three sites are separate layer-2 islands.
+
+Two decisions left open, both recorded in the log: `vtp mode transparent`
+(offered, not answered, not applied) and `copy running-config startup-config`
+(not in the approved command set, so not run).
 
 ## Layer 3 — Inter-VLAN routing
 

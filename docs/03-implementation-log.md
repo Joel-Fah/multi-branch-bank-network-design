@@ -426,3 +426,119 @@ in docs/06, and docs/01 holds the subnets — one fact in one file.
 
 Added to rule 3: when I say numbers were verified with my tutor, that is
 approval to write them into the docs.
+
+---
+
+## 2026-11-30 (later still) — Layer 2: VLANs and trunks
+
+### What was done
+
+VLANs created, access ports assigned and trunks configured on all nine
+switches. **200 IOS commands, none rejected.** The commands were shown and
+approved before anything was typed (rule 1).
+
+Deliberately **not** done in this layer: SVI addresses, `ip default-gateway`,
+router subinterfaces, `no switchport` on the core uplinks, HSRP, EtherChannel,
+STP priorities, portfast, port security, shutting unused ports.
+
+### Method
+
+Applied with `pt_cli`, sending the exact command lines that were approved,
+rather than `pt_apply_vlan`. The reason: `pt_apply_vlan` builds its own CLI and
+has no field for interface descriptions, so what ran would not have been what
+was shown. `pt_cli` reports a status per command, which gives the same
+rejected-line detection.
+
+**HQ-CORE1 was done first as a canary** and verified with `pt_read_vlans`
+before the other eight were touched. If the command set had been wrong, it
+would have been wrong on one switch instead of nine.
+
+### What was configured
+
+| Switch | VLANs | Trunks | Access ports |
+|---|---|---|---|
+| HQ-CORE1 | 10, 20, 99, 999 | Fa0/1-3 (10,99,999), Fa0/23-24 (10,20,99,999) | Fa0/10-11 → VLAN 20 |
+| HQ-CORE2 | 10, 20, 99, 999 | Fa0/1-3 (10,99,999), Fa0/23-24 (10,20,99,999) | Fa0/10 → VLAN 20 |
+| HQ-ACC1/2/3 | 10, 99, 999 | Gi0/1-2 (10,99,999) | Fa0/1-20 → VLAN 10 |
+| HQ-DMZ-SW | 30 | none | Fa0/1, Fa0/2, Fa0/10 → VLAN 30 |
+| DLA-SW1 | 10, 99, 999 | Gi0/1, Gi0/2 (10,99,999) | Fa0/1-15 → VLAN 10 |
+| DLA-SW2 | 10, 99, 999 | Gi0/1 (10,99,999) | Fa0/1-15 → VLAN 10 |
+| BAF-SW1 | 10, 99, 999 | Gi0/1 (10,99,999) | Fa0/1-20 → VLAN 10 |
+
+Every trunk has native VLAN 999, which is the VLAN with no ports in it
+anywhere (D-11).
+
+### Verification
+
+`pt_read_vlans` on all nine switches: every VLAN present with the right name,
+every access port in the right VLAN, every trunk showing native VLAN 999, and
+`ports_in_missing_vlan` empty everywhere (no port stranded in a VLAN that does
+not exist).
+
+`pt_read_stp` was the stronger check. Before this layer there was one spanning
+tree per switch; now there is **one instance per VLAN**, which only happens if
+the VLANs really exist and really are being carried on the trunks. Two results
+are worth keeping:
+
+- **VLAN 20 has exactly one root in the whole network (HQ-CORE1), and only the
+  two core switches have a VLAN 20 instance at all.** HQ-CORE2 reaches it with
+  root port Fa0/23, i.e. across the core-to-core trunk. That is the proof that
+  the `switchport trunk allowed vlan` pruning works: VLAN 20 crosses between
+  the cores, where the servers need it, and does not go down to the access
+  switches, where it has no business being.
+- **VLAN 30 exists only on HQ-DMZ-SW**, which is its own root with one port
+  (SRV-WEB). The DMZ is isolated exactly as designed.
+
+### Something worth understanding: the STP priorities
+
+The priorities read 32769 for VLAN 1, 32778 for VLAN 10, 32788 for VLAN 20,
+32798 for VLAN 30, 32867 for VLAN 99 and 33767 for VLAN 999. That is not
+random: the default priority is 32768 and PVST+ adds the VLAN ID to it
+(32768 + 999 = 33767). This is the *extended system ID*, and it is how one
+switch runs a separate spanning tree per VLAN while still having a unique
+bridge ID in each one.
+
+### Still outstanding from Layer 1, unchanged
+
+- **HQ-ACC3 is still the STP root** for VLANs 1, 10, 99 and 999 at HQ, because
+  no priorities are configured and it has the lowest MAC. An access switch
+  should not be the root. To be fixed in the HSRP/STP/EtherChannel layer.
+- STP still reports multiple roots for VLANs 1, 10, 99 and 999, because the
+  router links are down and HQ, Douala and Bafoussam are still separate
+  layer-2 islands. Expected.
+- One of the two CORE1-CORE2 cables is still blocked, because EtherChannel is
+  not configured yet.
+
+### Problems hit
+
+- **`terminal length 0` is not supported in Packet Tracer.** Harmless — PT does
+  not page `show` output anyway — but the command is rejected.
+- **The CLI session drops back to user mode (`Switch>`) between `pt_cli`
+  calls.** A `show running-config` sent on its own fails with "% Invalid input
+  detected". Every `pt_cli` call has to start with `enable`.
+
+### Two things left open
+
+**`vtp mode transparent` was offered and not answered, so it was not applied.**
+All nine switches are still VTP servers on the default (null) domain. Worth
+deciding before more switches are added: the classic failure is a switch
+joining with a higher VTP revision number and overwriting the VLAN database
+everywhere.
+
+**Nothing has been written to startup-config.** The configuration exists only
+in running-config, so a device reload inside Packet Tracer would lose it. The
+`.pkt` snapshot preserves everything, so no work is actually at risk, but
+`copy running-config startup-config` has not been run because it was not in
+the approved command set.
+
+**Also noted:** the IOS hostname on every switch is still the default
+`Switch` — only the Packet Tracer display name is set. This shows up in the
+config backups. Setting hostnames belongs with hardening, and is a
+prerequisite for SSH because the RSA key name is derived from the hostname and
+domain name.
+
+### Artifacts
+
+- `pkt/phase-02-vlans-trunks.pkt` (142,262 bytes)
+- `screenshots/phase-02-vlans-trunks.png`
+- `configs/backup/*.cfg` — nine files, one per switch
