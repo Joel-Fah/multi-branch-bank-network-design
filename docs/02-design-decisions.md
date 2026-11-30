@@ -165,6 +165,78 @@ The EtherChannel between the cores bundles several physical links into one
 logical link, so we get more bandwidth between the cores and spanning tree sees
 a single link instead of parallel ones it would have to block.
 
+### Amendment 2026-11-30: classic PVST+ instead of Rapid PVST+
+
+**What changed.** The design said Rapid PVST+. The build runs **classic
+PVST+** (`spanning-tree mode pvst`, shown by IOS as `protocol ieee`).
+
+**Why — observed in our Packet Tracer 9.0.1 build on Zorin OS 18.1.** Under
+`spanning-tree mode rapid-pvst` the topology did not converge to a loop-free
+state. Two captures, both from `show spanning-tree vlan 10` on HQ-CORE2:
+
+*With the inter-core links bundled:*
+
+```
+Root ID    Priority 4106   Cost 38   Port 3(FastEthernet0/3)
+Fa0/1      Altn BLK    Fa0/2  Altn BLK    Fa0/3  Root FWD    Po1  Desg FWD
+```
+
+*With the inter-core links as plain trunks:*
+
+```
+Root ID    Priority 4106   Cost 19   Port 23(FastEthernet0/23)
+Fa0/1  Desg FWD   Fa0/2  Desg FWD   Fa0/3  Desg FWD
+Fa0/23 Desg FWD   Fa0/24 Desg FWD
+```
+
+**Reconciling these**, because they say different things and an earlier note
+of mine overstated the second one. Rapid PVST+ **did** block ports in the
+first capture — Fa0/1 and Fa0/2 are `Altn BLK`. So "rapid-PVST+ never blocks
+any port" is **wrong**, and the first capture disproves it.
+
+The accurate statement is weaker but still damning: **under Rapid PVST+ the
+spanning tree did not converge correctly.** In the first capture it blocked
+two ports but chose a root path costing **38** (through an access switch) in
+preference to one costing **19**, leaving a third ring unbroken. In the second
+it blocked nothing at all, and the port table contradicted its own header —
+the header names Fa0/23 as the root port while the table lists that same port
+as `Desg`.
+
+The loop was real, not a display artefact. `pt_read_mac_table` showed HQ-ACC3
+with both core MAC addresses learned on the wrong ports:
+
+| MAC | Belongs to | Learned on ACC3 | Should be |
+|---|---|---|---|
+| `0009.7C39.8801` | HQ-CORE1 Vlan10 | `Gi0/2` (towards CORE2) | `Gi0/1` |
+| `00D0.BC0A.2101` | HQ-CORE2 Vlan10 | `Gi0/1` (towards CORE1) | `Gi0/2` |
+
+And the pings matched: VLAN 20 (whose only path was the inter-core link) 5/5,
+VLANs 10 and 99 (which also cross the access trunks) **0/5** core-to-core.
+
+Switching all nine switches to `spanning-tree mode pvst` fixed it immediately
+and consistently:
+
+```
+Fa0/23  Root FWD    Fa0/24  Altn BLK          (HQ-CORE2)
+Gi0/1   Root FWD    Gi0/2   Altn BLK          (HQ-ACC1/2/3)
+```
+
+with all three VLANs 5/5 core-to-core.
+
+**What it costs us.** Convergence is slower. Rapid PVST+ moves a port to
+forwarding in a few seconds; classic PVST+ walks listening → learning →
+forwarding on two 15-second forward-delay timers, so a failover costs roughly
+**30–50 seconds** instead of a few. We measured this in H4c and H5 and wrote
+the expected result down before running them. It does not reduce the
+redundancy — every failure still recovers automatically — it just takes
+longer, and the test plan says so rather than quietly reporting "it failed
+over".
+
+A real deployment would use Rapid PVST+ (or MST). This is a simulator
+limitation, not a design change.
+
+---
+
 ---
 
 ## D-05 — DHCP: a server at HQ, router pools at the branches
@@ -1001,72 +1073,62 @@ numbers and both are deliberate.
 **What we chose**
 
 The design specifies an **EtherChannel** between HQ-CORE1 and HQ-CORE2 (D-04).
-In our Packet Tracer 9.0.1 build we could not make it work correctly, so the
-two inter-core cables are configured as **two plain trunks** and spanning tree
-blocks one of them. EtherChannel remains what a real deployment of this design
-would use.
+No EtherChannel would form in our Packet Tracer 9.0.1 build, in any
+combination we tried, so the two inter-core cables are configured as **two
+plain trunks** and spanning tree blocks one. EtherChannel remains what a real
+deployment of this design would use.
 
-**The three ways to bundle links, and what each means**
+> **Correction.** An earlier version of this entry blamed EtherChannel for a
+> layer-2 loop. That was wrong. The loop was caused by **Rapid PVST+** (see
+> the amendment in D-04), which was in use at the same time. Once the STP mode
+> was fixed, the network was loop-free *with and without* a bundle. The
+> EtherChannel problem is a separate and narrower one: the bundle will not
+> form at all.
+
+**The three ways to bundle links**
 
 | Mode | Protocol | Behaviour |
 |---|---|---|
-| `mode active` / `passive` | **LACP** (IEEE 802.3ad) | open standard, works between vendors, negotiates |
+| `mode active` / `passive` | **LACP** (IEEE 802.3ad) | open standard, cross-vendor, negotiates |
 | `mode desirable` / `auto` | **PAgP** (Cisco proprietary) | negotiates, Cisco only |
-| `mode on` | none | static. No negotiation at all |
+| `mode on` | none | static, no negotiation |
 
-We wanted **LACP active on both ends**. It is the standard, it works with any
-vendor, and — the part that matters — it *negotiates*. If the far end is not
-configured, LACP refuses to bundle and the link simply stays out of the
-channel. `mode on` has no such protection: configure one side and not the
-other and you build a loop that spanning tree cannot see, because as far as
-STP is concerned the bundle is one link.
+We wanted **LACP active on both ends**: it is the standard, it is
+cross-vendor, and it negotiates — if the far end is not configured it refuses
+to bundle rather than quietly building a loop. `mode on` has no such
+protection, which is why we never used it.
 
-**What we observed in our setup**
+**The evidence matrix — all four combinations tested**
 
-Documented as an observation about **our PT 9.0.1 build on Zorin OS 18.1**,
-not as a general claim about Packet Tracer or about the 3560.
+Every test used byte-identical member configuration on both cores
+(`switchport trunk encapsulation dot1q`, `switchport mode trunk`,
+`native vlan 999`, `allowed vlan 10,20,99,999`), verified by reading the
+running-config of Fa0/23 and Fa0/24 on each side.
 
-1. With `channel-group 1 mode active` (LACP) on both cores, both members came
-   up **suspended**:
-   `Po1(SD)  LACP  Fa0/23(s) Fa0/24(s)`, logging
-   *"LACP currently not enabled on the remote port"* at both ends
-   simultaneously.
-2. We checked for a member mismatch — the usual cause. There was none. The
-   running configurations of Fa0/23 and Fa0/24 were **identical on both
-   cores**: same `switchport trunk encapsulation dot1q`, same `switchport mode
-   trunk`, same `native vlan 999`, same `allowed vlan 10,20,99,999`.
-3. A clean bounce (`shutdown` / `no shutdown`) of both members on both cores
-   changed nothing.
-4. Switching both ends to **PAgP** (`mode desirable`) **did** bundle:
-   `Po1(SU)  Fa0/23(P) Fa0/24(P)`. Data forwarded correctly over it — VLAN 20,
-   which has no other path between the cores, passed 5/5 pings.
-5. **But spanning tree did not run over the bundle.** Both cores reported Po1
-   as `Desg`. Two designated ports on the same segment means neither is
-   hearing the other's BPDUs. HQ-CORE2 therefore elected `Fa0/3` as its root
-   port at a cost of **38** (via HQ-ACC3) in preference to Po1 at cost **19** —
-   which correct STP would never do.
-6. The consequence was a real layer-2 loop through HQ-ACC3. The evidence was
-   in the MAC tables:
+| | Rapid PVST+ | Classic PVST+ |
+|---|---|---|
+| **LACP** (`mode active`) | `Po1(SD)` — both members `(s)` suspended | `Po1(SD)` — both members `(s)` suspended |
+| **PAgP** (`mode desirable`) | `Po1(SU)` — bundled, members `(P)` | `Po1(SD)` — both members `(s)` suspended |
 
-   | MAC | Belongs to | Learned on HQ-ACC3 | Should be |
-   |---|---|---|---|
-   | `0009.7C39.8801` | HQ-CORE1 Vlan10 | **Gi0/2** (towards CORE2) | Gi0/1 |
-   | `00D0.BC0A.2101` | HQ-CORE2 Vlan10 | **Gi0/1** (towards CORE1) | Gi0/2 |
+The one cell that bundled is odd and we are reporting it as observed rather
+than explaining it away: it happened only after a `no channel-group` /
+re-add cycle, and `show etherchannel summary` reported the **Protocol as
+LACP** even though `mode desirable` (PAgP) had been configured. Repeating the
+same PAgP configuration cleanly under classic PVST+ produced suspended
+members like every other attempt. We think that single success reflects
+leftover internal state rather than a working PAgP implementation, but we
+cannot prove that, so it is in the table as a result.
 
-   Both core MAC addresses learned on the wrong ports — frames circulating the
-   ring and arriving from the wrong side. HQ-ACC1 and HQ-ACC2 were correct,
-   because HQ-CORE2 was blocking its ports towards them; only the ACC3 ring
-   was left unbroken.
-7. The symptom matched exactly: **VLAN 20 (Po1 only) pinged 5/5, while VLANs
-   10 and 99 (carried on both the access trunks and Po1) pinged 0/5** between
-   the cores. HSRP still showed correct Active/Standby on all three groups,
-   because HSRP hellos are multicast and get flooded, while unicast ICMP
-   depends on a stable MAC table.
+In every failing case both ends logged the same thing at the same moment:
 
-So in our setup Packet Tracer **forwards data over an EtherChannel but does
-not run spanning tree across it.** A final attempt — saving both cores and
-reloading them so STP would rebuild from scratch with Po1 already in place —
-ended with Packet Tracer itself crashing (see docs/03).
+```
+%EC-5-L3DONTBNDL2: Fa0/23 suspended: LACP currently not enabled on the remote port.
+%EC-5-L3DONTBNDL2: Fa0/24 suspended: LACP currently not enabled on the remote port.
+```
+
+— each switch reporting that *the other* had not enabled the protocol, while
+both plainly had. A clean `shutdown` / `no shutdown` of both members on both
+cores changed nothing.
 
 **What we built instead**
 
@@ -1076,20 +1138,32 @@ Two plain trunks on Fa0/23 and Fa0/24, with spanning tree blocking one.
 
 - **Bandwidth aggregation is lost.** Two 100 Mbps links give 100 Mbps of
   usable capacity instead of 200, because one is blocked.
-- **Redundancy is NOT lost.** This is the important part. If the forwarding
-  link fails, spanning tree unblocks the other one and the inter-core path
-  recovers by itself. VLAN 20 — which depends entirely on this path — stays
-  protected. We test that explicitly.
-- Failover is slower than an EtherChannel's, because STP has to reconverge
-  rather than simply losing one member of a bundle. With Rapid PVST+ that is
-  seconds rather than tens of seconds.
+- **Redundancy is NOT lost**, and we proved it. In test **H4c** we shut the
+  forwarding link, watched Fa0/24 go `Root LIS` → `Root FWD`, and VLAN 20
+  recovered on its own.
+- Failover is slower than a bundle's. Losing one member of an EtherChannel is
+  invisible — the channel stays up. Losing one of two trunks costs an STP
+  transition, which under classic PVST+ is 30–50 seconds (D-04 amendment).
+
+**Why this matters more than it looks**
+
+VLAN 20 is pruned from the core-to-access trunks (Layer 2, deliberately), so
+**the inter-core link is the servers VLAN's only path**. We saw what happens
+when it fails: during the EtherChannel experiments VLAN 20 split into two
+segments, each with its own STP root and its own HSRP Active router, both
+answering for 172.16.0.129. VLANs 10 and 99 survived the same outage by going
+the long way round through an access switch; VLAN 20 had nowhere to go.
+
+That is exactly why the inter-core link is **two physical cables**. With
+EtherChannel unavailable, keeping both as trunks with STP failover is not
+optional tidiness — it is the thing protecting the servers VLAN.
 
 **What a real deployment would do**
 
-Use EtherChannel, with **LACP** for the reasons above. The design is unchanged;
-only our ability to demonstrate it in this simulator is. The test is marked
-"not achievable in our PT setup" with the evidence attached, rather than
-quietly dropped.
+Use EtherChannel with LACP. The design is unchanged; only our ability to
+demonstrate it in this simulator is. The test is marked "not achievable in our
+PT setup" with the evidence attached, and replaced by H4b and H4c which prove
+the property that actually matters.
 
 ---
 

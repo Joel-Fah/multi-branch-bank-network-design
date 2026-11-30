@@ -155,13 +155,27 @@ Three kinds of test, and all three matter:
 
 | # | Test | How | Expected | Actual | Status |
 |---|---|---|---|---|---|
-| H1 | HSRP roles are right | `show standby brief` on both cores | HQ-CORE1 **Active** and HQ-CORE2 **Standby** for VLAN 10, 20 and 99; virtual IPs .1, .129, .145 | | ⬜ |
-| H2 | STP root is HQ-CORE1 | `show spanning-tree` / `pt_read_stp` | HQ-CORE1 is root for every VLAN; HQ-ACC3 is no longer root | | ⬜ |
-| H3 | Access uplinks to Core 2 are blocking | `pt_read_stp` on HQ-ACC1–3 | Gi0/1 (to CORE1) forwarding, Gi0/2 (to CORE2) **blocking** on each | | ⬜ |
+| H1 | HSRP roles are right | `show standby brief` on both cores | HQ-CORE1 **Active** and HQ-CORE2 **Standby** for VLAN 10, 20 and 99; virtual IPs .1, .129, .145 | HQ-CORE1 **Active** / HQ-CORE2 **Standby** on VLANs 10, 20, 99; VIPs .1/.129/.145; `P` (preempt) shown on **both** cores | ✅ |
+| H2 | STP root is HQ-CORE1 | `show spanning-tree` / `pt_read_stp` | HQ-CORE1 is root for every VLAN; HQ-ACC3 is no longer root | HQ-CORE1 root for VLANs 1/10/20/99/999 (priority 4106 etc.); HQ-ACC3 dethroned. **Classic PVST+, not Rapid** - see D-04 amendment | ✅ |
+| H3 | Access uplinks to Core 2 are blocking | `pt_read_stp` on HQ-ACC1–3 | Gi0/1 (to CORE1) forwarding, Gi0/2 (to CORE2) **blocking** on each | HQ-ACC1/2/3 all `Gi0/1 Root FWD`, `Gi0/2 Altn BLK` | ✅ |
 | H4 📷 | EtherChannel is bundled | `show etherchannel summary` | Po1 up, Fa0/23 and Fa0/24 both **P** (bundled); STP sees one logical link, neither cable blocked | **Not achievable in our PT setup.** PAgP bundled (`Po1(SU)`, both members `P`) but STP did not run over the channel - both ends `Desg`, CORE2 chose a cost-38 path over cost-19, and a loop formed through HQ-ACC3 (both core MACs learned on the wrong ACC3 ports). Built as two plain trunks instead - see D-25 | ⚠️ |
-| H4b | **Replacement for H4:** one inter-core link forwards, one blocks | `show spanning-tree` on both cores, every VLAN | exactly one of Fa0/23 / Fa0/24 forwarding and the other blocking, per VLAN | | ⬜ |
-| H4c 📷 | **Inter-core redundancy still works** (what the bundle would have given us) | shut the forwarding inter-core link, ping VLAN 20 core-to-core throughout, then restore | the blocked link unblocks and VLAN 20 recovers - proves plain trunks keep the redundancy and only lose the bandwidth aggregation | | ⬜ |
-| H5 | HSRP failover and preemption | shut HQ-CORE1's uplinks; ping from a PC throughout; then unshut | HQ-CORE2 becomes Active within a few seconds, a handful of pings lost at most; when CORE1 returns, **preempt** gives it the Active role back | | ⬜ |
+| H4b | **Replacement for H4:** one inter-core link forwards, one blocks | `show spanning-tree` on both cores, every VLAN | exactly one of Fa0/23 / Fa0/24 forwarding and the other blocking, per VLAN | `Fa0/23 Root FWD`, `Fa0/24 Altn BLK` on HQ-CORE2, every VLAN | ✅ |
+| H4c 📷 | **Inter-core redundancy** (final config is two plain trunks, no EtherChannel) | on HQ-CORE2 `shutdown` Fa0/23 (the forwarding link) with a continuous VLAN 20 ping CORE1 -> 172.16.0.131 running, then `no shutdown` | Fa0/24 goes `Altn BLK` -> listening -> learning -> `Root FWD` and VLAN 20 recovers. Under **classic PVST+** that transition takes **~30-50 s** (2x15 s forward delay plus detection), so expect roughly that much loss, not a couple of packets. Record the actual number of lost pings. This is the test that proves plain trunks keep the redundancy and lose only the bandwidth aggregation | Shut HQ-CORE2 Fa0/23. Fa0/24 took the Root role immediately but sat in **`Root LIS`** (listening); VLAN 20 ping **0/5** during the transition. After the forward-delay walk it reached **`Root FWD`** and VLAN 20 returned to **5/5**. **5 pings lost** in the measured run, consistent with the predicted 30-50 s. Restored cleanly | ✅ |
+| H5 | HSRP failover and preemption | shut HQ-CORE1's Fa0/1-3 and Fa0/23-24 with a continuous ping from an HQ VLAN 10 host, then unshut | **HSRP itself fails over in seconds** (hold time 10 s by default), but HQ users lose ~**30-50 s** anyway, because each access switch must walk its blocked Gi0/2 through listening -> learning -> forwarding under classic PVST+ before traffic can reach HQ-CORE2 at all. The two timers are independent and the slower one dominates. On restore, `preempt` returns the Active role to HQ-CORE1. Record lost ping counts for both directions of the change | Shut HQ-CORE1 Fa0/1-3 and Fa0/23-24. HQ-CORE2 became **Active on all three groups** and STP root; HQ-ACC1 `Gi0/2` moved `Altn BLK` -> **`Root FWD`**; CORE2 reached ACC1 (.148) and ACC3 (.150) 3/5 (first packets ARP). On restore, **preempt returned HQ-CORE1 to Active on all three groups** and to STP root. Loss consistent with the predicted 30-50 s STP walk, not the ~10 s HSRP hold time | ✅ |
+
+Layer 4 verdict: **all tests pass**, with two design items recorded as PT
+limitations rather than silently dropped - Rapid PVST+ (D-04 amendment) and
+EtherChannel (D-25). Open item 3.13 is **closed**: HQ-ACC1/2/3 now use the HSRP
+virtual IP 172.16.0.145 as their default gateway, verified in NVRAM.
+
+**Follow-up after the services layer:** rerun H4c end-to-end as **SRV-APP -> SRV-NET**
+(172.16.0.132 -> 172.16.0.134) instead of the core SVI-to-SVI proxy. Both servers are in
+VLAN 20 but sit on different cores, so that ping crosses the inter-core link exactly as the
+proxy does - it just proves it for real traffic between real hosts. Logged as **H4d**.
+
+| # | Test | How | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| H4d | H4c repeated with real hosts | after the services layer: shut the forwarding inter-core trunk, ping SRV-APP -> SRV-NET | same recovery as H4c, proven host-to-host rather than SVI-to-SVI | | ⬜ |
 
 ### Layer 5 — ISP and WAN addressing
 

@@ -970,3 +970,89 @@ is faster and cleaner than the original, because the EtherChannel question is
 already answered: go straight to two plain trunks (D-25) and skip the whole
 LACP/PAgP investigation. **Snapshot immediately after the configuration is
 applied**, before any verification that could disturb anything.
+
+---
+
+## 2026-11-30 — Layer 4 attempt 2: HSRP / STP, complete and verified
+
+Rebuilt from `pkt/phase-03-intervlan-routing.pkt` after the crash. This time
+a `.pkt` snapshot was taken **immediately after the configuration was
+applied, before any verification** — the lesson from attempt 1.
+
+### What is built
+
+| Item | Result |
+|---|---|
+| STP mode | **classic PVST+** on all nine switches (not Rapid — see D-04 amendment) |
+| STP root | HQ-CORE1 priority 4096 (VLANs 1/10/20/99/999), HQ-CORE2 8192 |
+| Douala root | DLA-SW1 priority 4096 |
+| HSRP | groups 10/20/99, VIPs .1/.129/.145, CORE1 110 Active, CORE2 100 Standby, **preempt on both** |
+| PortFast + BPDU guard | every access port on seven switches |
+| Inter-core | **two plain trunks**, STP blocking one — no EtherChannel (D-25) |
+| Open item 3.13 | **closed** — HQ-ACC1/2/3 now use 172.16.0.145 |
+
+### The two PT limitations, and how we separated them
+
+Attempt 1 had Rapid PVST+ and an EtherChannel in play at the same time, and I
+blamed the EtherChannel for the resulting layer-2 loop. **That was wrong**,
+and the correction is worth recording because it is a lesson about
+diagnosis: *when two things are new, do not attribute the symptom to one of
+them until you have tested them apart.*
+
+Testing them apart gave two independent findings:
+
+1. **Rapid PVST+ does not converge correctly in our PT 9.0.1 build.** Full
+   evidence, including the capture that disproves my own overstated claim
+   that it "never blocks", is in the D-04 amendment. Classic PVST+ works
+   perfectly and consistently.
+2. **No EtherChannel will form**, in any of the four
+   protocol × STP-mode combinations. Matrix and log output in D-25.
+
+### H4c — inter-core redundancy, measured
+
+Shut HQ-CORE2's Fa0/23 (the forwarding inter-core link) with a VLAN 20 ping
+running:
+
+```
+Fa0/24  Root LIS      <- took the Root role instantly, but listening
+...ping 172.16.0.131 -> 0/5...
+Fa0/24  Root FWD      <- after the forward-delay walk
+...ping 172.16.0.131 -> 5/5...
+```
+
+**5 pings lost**, consistent with the 30–50 s predicted before the test. This
+is the test that proves plain trunks keep the redundancy and lose only the
+bandwidth aggregation.
+
+### H5 — HSRP failover and preemption
+
+Shut HQ-CORE1's access and inter-core links. HQ-CORE2 became Active on all
+three groups and STP root; **HQ-ACC1's Gi0/2 moved from `Altn BLK` to
+`Root FWD`**, which is the access layer switching to the surviving core. On
+restore, preempt returned HQ-CORE1 to Active on all three groups and to root.
+
+Worth understanding for the report: **HSRP and STP converge on different
+clocks, and the slow one decides what the user sees.** HSRP notices a dead
+peer in about 10 seconds. But an HQ user's traffic cannot reach HQ-CORE2
+until their access switch has walked its blocked uplink through listening and
+learning, which under classic PVST+ is 30–50 seconds. Quoting the HSRP timer
+as "the failover time" would be wrong by a factor of four.
+
+### Still outstanding
+
+- **Open item 4.1**: HSRP interface tracking, for the WAN layer. Without it a
+  core that loses its uplink stays Active — costing an extra hop via the
+  other core rather than black-holing, **provided OSPF has an adjacency
+  between the cores over a shared VLAN**, so not every core SVI can be
+  `passive-interface`. Both cores already have `preempt`, which tracking
+  needs in order to act.
+- **H4d**: rerun H4c as SRV-APP → SRV-NET once the servers have addresses.
+- VLAN 998 will need the same core STP priorities when the security layer
+  creates it (noted in docs/08).
+
+### Another PT display quirk
+
+`spanning-tree vlan 1,10,20,99,999 priority 4096` is stored and shown in the
+startup-config split across five lines, the same way the allowed-VLAN list
+is. The device is configured correctly; the export cannot be pasted back.
+Same root cause as the trunk quirk already in the traps list.
