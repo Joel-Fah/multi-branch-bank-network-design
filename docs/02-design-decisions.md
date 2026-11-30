@@ -335,6 +335,114 @@ diagram.
 
 ---
 
+## D-11 — VLAN plan: the same IDs at every site, plus an unused native VLAN
+
+**What we chose**
+
+| VLAN ID | Name | Where |
+|---|---|---|
+| 10 | USERS | all three sites |
+| 20 | SERVERS | HQ only |
+| 30 | DMZ | HQ, on HQ-DMZ-SW only |
+| 99 | MANAGEMENT | all three sites |
+| 999 | NATIVE-UNUSED | native VLAN on every trunk, carries no hosts |
+
+**Other options we considered**
+
+- Different VLAN IDs per site, for example 110/120 at HQ, 210/220 at Douala,
+  310/320 at Bafoussam, so an ID tells you the site as well as the role.
+- Leaving the native VLAN at its default of VLAN 1 and not creating 999.
+- Putting management in VLAN 1 instead of a VLAN of its own.
+
+**Why we chose this**
+
+We reused the same IDs everywhere because VLAN numbers are only locally
+significant — a VLAN ID is not carried across a routed link, so VLAN 10 at
+Douala and VLAN 10 at HQ are already completely separate broadcast domains
+even though they share a number. Nothing breaks. What we gain is that "VLAN 10
+means users" is true everywhere, which makes every switch config read the same
+way and makes mistakes easier to spot. Site-specific numbering would have told
+us the site from the ID, but we get that from the device name already
+(`DLA-SW1`), so it would be duplicated information at the cost of three
+different schemes to remember.
+
+VLAN 99 for management keeps the switch and router management addresses out of
+the user broadcast domain, so reaching the management plane means crossing a
+router where it can be filtered. That is the point of D-07.
+
+VLAN 999 needs more explanation. Every trunk has a **native VLAN**: the one
+VLAN whose frames cross the trunk *untagged*. By default that is VLAN 1. The
+problem is that if an attacker plugs into an access port that is in VLAN 1 and
+sends a frame with a VLAN tag already on it, the switch may forward that frame
+onto the trunk and the far end will believe the tag — the attacker has hopped
+into a VLAN they were never allowed into. This is called VLAN hopping, or a
+double-tagging attack.
+
+The standard defence is to make the native VLAN a VLAN that nothing is in. We
+create VLAN 999, name it NATIVE-UNUSED, set it as the native VLAN on every
+trunk, and never assign a single port to it. Then there is no access port in
+the native VLAN for an attacker to start from. It costs one VLAN ID and buys a
+real attack surface reduction, which is cheap for a bank.
+
+Keeping VLAN 1 as native would have been less work and is what Packet Tracer
+does if you leave it alone. We rejected it because it is a known weakness, and
+because "we left it on the default" is not a justification.
+
+One practical warning for the build: the native VLAN must match on **both
+ends** of every trunk. If one side says 999 and the other says 1, the switches
+log a native VLAN mismatch and the two VLANs get merged into one broadcast
+domain, which is exactly the problem we were trying to avoid.
+
+---
+
+## D-12 — Number of switches per site
+
+**What we chose**
+
+| Site | Access switches | PCs | Ports used per switch |
+|---|---|---|---|
+| HQ | 3 (HQ-ACC1–3) | 60 | 20 of 24 |
+| Douala | 2 (DLA-SW1, DLA-SW2) | 30 | 15 of 24 |
+| Bafoussam | 1 (BAF-SW1) | 20 | 20 of 24 |
+
+Plus one dedicated DMZ switch at HQ (HQ-DMZ-SW) and the two core switches.
+
+**Other options we considered**
+
+- Fewer, larger switches (a 48-port model at HQ instead of three 24-port).
+- One switch at Douala.
+- Putting the DMZ web server on a core switch instead of its own switch.
+
+**Why we chose this**
+
+The counts come straight from arithmetic on the 2960-24TT, which has 24
+FastEthernet access ports plus two Gigabit uplinks. The uplinks are separate
+ports, so they do not eat into the 24 available for PCs.
+
+- **HQ: 60 PCs.** 60 ÷ 24 = 2.5, so two switches physically cannot hold them.
+  Three is the minimum. Splitting 60 over three switches gives 20 each and
+  leaves 4 free ports per switch for growth, which is tidier than filling two
+  switches completely and half-filling a third.
+- **Douala: 30 PCs.** This one is forced. 30 is more than 24, so one switch is
+  impossible, and two is the minimum. 15 each leaves plenty of room.
+- **Bafoussam: 20 PCs.** 20 fits inside 24 with 4 to spare, so one switch is
+  enough and a second would be bought for nothing.
+
+We did not use a bigger 48-port switch at HQ because three smaller switches
+spread the risk: if one access switch fails, 20 users are affected instead of
+48. It also matches the idea of one access switch per floor or per department,
+which is how the cabling would really be run.
+
+The DMZ gets its own switch because the whole point of a DMZ is that the
+public-facing server is separated from the internal network. Putting SRV-WEB
+on a port of HQ-CORE1 would put the most-exposed machine on the same hardware
+as the internal servers, and we would be relying on VLAN configuration alone
+to keep them apart. A separate switch makes the separation physical as well as
+logical. The cost is that HQ-DMZ-SW is a single point of failure, which is
+accepted and explained in docs/05-topology-and-cabling.md section 7.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.
