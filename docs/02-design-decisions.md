@@ -550,6 +550,164 @@ one that silently omits its VLAN database.
 
 ---
 
+## D-15 — DNS domain name: bank.internal
+
+**What we chose**
+
+The internal DNS zone is **bank.internal**, served by SRV-NET.
+
+**Other options we considered**
+
+- A real registered domain such as `bank.com` or `bank.cm`.
+- `bank.local`.
+- `bank.lan` or another made-up suffix.
+- `home.arpa`.
+
+**Why we chose this**
+
+In 2024 ICANN formally reserved **`.internal`** for private internal use. That
+means it will never be delegated as a real top-level domain, so a name ending
+in `.internal` can never collide with something on the public internet. It is
+the officially sanctioned answer to exactly our question, and it is recent
+enough that it is worth knowing about.
+
+We rejected a real domain like `bank.com` because we do not own it. Using
+somebody else's registered name internally works until a user is on a network
+where that name resolves publicly, at which point their laptop silently
+contacts a stranger's server instead of ours. Even if we *did* own the domain,
+using the same name inside and outside creates split-horizon DNS, which is
+manageable but adds complexity we do not need.
+
+We rejected **`.local`**, which is the tempting one because so many tutorials
+use it. `.local` is reserved by RFC 6762 for **multicast DNS** — the
+zero-configuration protocol behind Bonjour and Avahi, used for things like
+printer and file-share discovery. Using `.local` as an ordinary DNS zone means
+every lookup becomes a race between the mDNS resolver and the DNS server, and
+the symptom is name resolution that works on some machines and not others for
+no visible reason. It is a classic self-inflicted wound.
+
+`bank.lan` would have worked in practice, but it is just a suffix nobody has
+reserved, so it carries a small risk of being delegated one day and none of
+the guarantees `.internal` gives. `home.arpa` is reserved (RFC 8375) but, as
+the name says, is intended for home networks.
+
+**One thing this ties into:** the same name should be used for
+`ip domain-name` on the devices, because SSH builds the RSA key name from
+hostname plus domain name. `HQ-CORE1.bank.internal` then matches the DNS
+records.
+
+---
+
+## D-16 — The database server is simulated, not real
+
+**What we chose**
+
+SRV-DB is a Server-PT at 172.16.0.133 with **every service switched off**. It
+is a host that exists, answers at layer 3, and offers nothing. The "database"
+is represented by *where it sits and who may reach it*, not by any software
+running on it.
+
+**Other options we considered**
+
+- Enable some other PT service (HTTP, FTP) on SRV-DB to make it "do
+  something".
+- Leave the database out of the design entirely.
+- Put the database on the same machine as the application.
+
+**Why we chose this**
+
+Packet Tracer has no database service. There is no MySQL, no SQL Server, no
+way to run a query. That is a hard limitation of the simulator and no amount
+of configuration gets around it.
+
+Given that, the question becomes: what part of a database server can we
+actually model, and what part are we just pretending about?
+
+What we **can** model faithfully is the network behaviour, which is the part
+this course is about:
+
+- the database lives in the servers VLAN, not with the users;
+- it has a fixed address that DNS publishes as `db.bank.internal`;
+- **only SRV-APP may reach it** — not user PCs, not branch staff, not the DMZ;
+- that restriction is enforced by an ACL in step 7 and **demonstrated by
+  tests**: a ping from SRV-APP succeeds, a ping from a user PC and from the
+  DMZ fails.
+
+That last point is the important one. The security property of a database
+server — that it is reachable only from the application tier — is exactly what
+we can prove, and proving it with a test is worth more than switching on an
+unrelated service to make the icon look busy.
+
+We rejected enabling HTTP or FTP on SRV-DB precisely because it would be
+dishonest: it would make the topology appear to do something it does not, and
+it would open a port that the real design would not have, contradicting the
+least-functionality rule in docs/07.
+
+Leaving the database out altogether was not an option — the requirement names
+a database server, and its placement and protection are a real part of the
+design.
+
+Putting the database on the application server would remove the tier
+separation, which is one of the few genuine security structures in the design.
+
+**Recorded as a limitation:** we cannot demonstrate a real query, real
+credentials or real data. We demonstrate reachability and isolation. The
+report should say so in those words rather than implying more.
+
+---
+
+## D-17 — Local user accounts now, central AAA as a future improvement
+
+**What we chose**
+
+Each device holds its own **local** usernames and passwords, and SSH
+authenticates against them.
+
+**Other options we considered**
+
+- A central AAA server using **RADIUS**.
+- A central AAA server using **TACACS+**.
+- Shared passwords with no usernames (`line vty` password only).
+
+**Why we chose this**
+
+With fifteen devices in a course project, local accounts are simple, they work
+in Packet Tracer without another server, and they have no dependency on
+anything else being up. That last point is not nothing: if authentication
+depended on a server reachable only across the WAN, then a WAN failure would
+also lock us out of the very devices we need to log into to fix it.
+
+Shared line passwords were rejected outright. They give no idea who logged in,
+cannot be revoked for one person, and are the thing SSH plus named users is
+supposed to replace.
+
+**The honest downsides of local accounts**, which belong in the report:
+
+- A new administrator has to be created on all fifteen devices, by hand.
+- Someone leaving means removing their account from fifteen devices. Miss one
+  and they still have a way in. This is how stale access survives in real
+  organisations.
+- There is no central record of who logged into what and when.
+- Password changes are fifteen separate operations, so in practice they do not
+  happen.
+
+**Why TACACS+ would be the future choice rather than RADIUS.** Both centralise
+accounts, but they are built for different jobs. RADIUS was designed for
+network *access* — it combines authentication and authorisation and is the
+normal choice for 802.1X and VPN users. TACACS+ was designed for device
+*administration*: it separates authentication, authorisation and accounting,
+and critically it can authorise **individual commands**. That lets a junior
+administrator be allowed `show` commands and denied `configure terminal`, with
+every command they type recorded centrally. For a bank's network equipment
+that command-level control and audit trail is the deciding feature, so TACACS+
+is the right target even though RADIUS is more widely deployed overall.
+
+It is listed as a future improvement rather than built because it needs an AAA
+server, and the point of this layer is to get secure management working with
+what we have.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.
