@@ -1189,3 +1189,71 @@ tested by failing HQ-R1 over first.
   deliberately rather than incidentally.
 - **H7**: DMZ group 30 failover (shut HQ-R1 G0/0).
 - Both are recorded ⚠️ in docs/04 with what has already been observed.
+
+
+---
+
+## 2026-11-30 — H6 and H7: tracking failovers, deliberately this time
+
+Both run with expected results already written down, and both behaved exactly
+as written.
+
+### H6 — core tracking
+
+```
+shut HQ-CORE1 Gi0/1
+  HQ-CORE1   Vl10/20/99   Pri 95   Standby
+  HQ-CORE2   Vl10/20/99   Pri 100  Active
+no shutdown HQ-CORE1 Gi0/1
+  HQ-CORE1   Vl10/20/99   Pri 105  Active   (preempt)
+```
+
+This is the chain working end to end: tracked interface fails → priority
+decrements by PT's default 10 → the decremented value is **unambiguously**
+below the standby's → the standby preempts. The 105 chosen earlier is what
+makes the last step certain rather than a tiebreak.
+
+### H7 — DMZ group 30
+
+```
+shut HQ-R1 G0/0
+  HQ-R1   Gig0/2 Grp 30   Pri 95   Standby
+  HQ-R2   Gig0/2 Grp 30   Pri 100  Active
+no shutdown HQ-R1 G0/0
+  HQ-R1   Gig0/2 Grp 30   Pri 105  Active
+```
+
+Worth connecting to D-27: when HQ-R2 holds group 30, SRV-WEB's replies leave
+through HQ-R2 and are translated to **203.0.113.6**. That is precisely when
+`.6` becomes the working website address and `.2` stops being one. H7 is
+therefore also the setup step for testing N1's second half.
+
+### Low-priority observation: two default routes installed, not one
+
+`show ip route 0.0.0.0` on HQ-CORE1:
+
+```
+Known via "ospf 1", distance 110, metric 1, candidate default path
+  Tag 1, type extern 2, forward metric 1
+  Routing Descriptor Blocks:
+  * 172.16.2.1, from 172.16.2.241, via GigabitEthernet0/1
+      Route metric is 1, traffic share count is 1
+    172.16.0.147, from 172.16.2.242, via Vlan99
+      Route metric is 1, traffic share count is 1
+```
+
+**Observed in our PT 9.0.1 build**, not stated as textbook behaviour: PT
+installs **both** paths and load-shares across them, reporting
+`forward metric 1` for both.
+
+Real IOS would be expected to differ here. For external type-2 routes the
+metric is the external cost, identical for both, so the tie is broken on the
+**forward cost to each ASBR** — and those are not equal: HQ-R1 is one hop
+away over Gi0/1, while HQ-R2 is reached through HQ-CORE2 over Vlan99 and is
+further. On real equipment CORE1 would normally install only the HQ-R1 path.
+
+PT appears not to apply that tie-break, reporting the same forward metric for
+both. The effect here is benign — both paths genuinely reach the internet, so
+load-sharing works — but it is a difference between the simulation and real
+behaviour, and it is the kind of thing worth not asserting from a textbook
+when the device in front of you says otherwise.
