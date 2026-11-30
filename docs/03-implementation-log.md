@@ -71,6 +71,20 @@ to bite, kept at the top so they are easy to find during a build.
   IOS it drops you into `(cfg-crypto-trans)`; in PT it is a one-liner and
   you stay in global config. An `exit` after it leaves config mode
   altogether. (Found 2026-11-30.)
+- **PT cannot present or capture its GUI panels on Linux.**
+  `pt_ui_mode("ui")` answers "presenting in PT's GUI only works on
+  Windows", so the Simulation panel and the **PDU Details** window cannot be
+  screenshotted through the MCP. `pt_screenshot` returns only the topology
+  canvas. Workaround: `pt_read_packet_trace` returns the same per-OSI-layer
+  text as the PDU Details panel — save that instead. (Found 2026-11-30.)
+- **`pt_send_pdu` does not fire from a switch SVI.** From BAF-SW1 (Vlan99
+  addressed) it reported `added` and produced zero frames; between two
+  routers it worked. Prefer traffic the network already generates (OSPF
+  hellos) over injected PDUs when something must be captured.
+- **The first packet matching a crypto ACL is always lost.** IPsec cannot
+  protect a packet before the SA exists, so that packet triggers the IKE
+  negotiation and is dropped (`!.!!!`, and `#send errors 1` at the far
+  end). Expected behaviour — do not debug it.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -1662,3 +1676,153 @@ most common place to get GRE-over-IPsec wrong.
 | DLA-R1 -> 172.16.0.130 | 5/5, still in clear |
 
 Stopping here as planned, before step 3.
+
+### Step 3-5: applying the maps, and the result
+
+Both maps went on in the same simulation tick:
+
+```
+DLA-R1(config-if)#crypto map BANK-MAP
+*Jan  3 07:16:26.785: %CRYPTO-6-ISAKMP_ON_OFF: ISAKMP is ON
+
+HQ-R1(config-if)#crypto map BANK-MAP
+*Jan  3 07:16:26.785: %CRYPTO-6-ISAKMP_ON_OFF: ISAKMP is ON
+```
+
+Identical timestamps, so the asymmetric window we were worried about was
+effectively zero and **Tunnel1 never went down**. The OSPF adjacency stayed
+FULL throughout and the routes never aged out — they still showed
+`00:33:39` afterwards, meaning SPF never re-ran.
+
+**One ping was lost**, and it is the expected one:
+
+```
+DLA-R1#ping 172.16.0.130
+!.!!!
+Success rate is 80 percent (4/5)
+```
+
+That single dot is the packet sacrificed while IKE negotiated. IPsec has no
+way to protect a packet before the SA exists, so the first packet that
+matches the crypto ACL triggers the negotiation and is dropped. HQ-R1
+records it as `#send errors 1`. Every ping after that was 5/5. This is
+normal IPsec behaviour, not a fault.
+
+**V1 — phase 1:**
+
+```
+DLA-R1#show crypto isakmp sa
+dst             src             state     conn-id slot status
+203.0.113.2     203.0.113.10    QM_IDLE      1014    0 ACTIVE
+```
+
+`QM_IDLE` means phase 1 finished and the channel is sitting idle, ready to
+negotiate phase 2 SAs. It is the healthy steady state, not a stuck one.
+
+**V2 — phase 2, read twice with two pings in between:**
+
+| | first read | second read |
+|---|---|---|
+| `#pkts encaps` | 2 | **8** |
+| `#pkts decaps` | 1 | **7** |
+
+Both climbing, which is the only thing that proves data is really being
+encrypted rather than the SA merely existing.
+
+The line that confirms we protected the right thing:
+
+```
+local  ident (addr/mask/prot/port): (203.0.113.10/255.255.255.255/47/0)
+remote ident (addr/mask/prot/port): (203.0.113.2/255.255.255.255/47/0)
+```
+
+**Protocol 47 is GRE.** We are encrypting the tunnel itself between two
+single hosts (/32 masks), not the inner user subnets — exactly what
+GRE-over-IPsec is supposed to do, and the reason one ACL line covers every
+VLAN at the branch.
+
+**BAF is untouched:** `show crypto ipsec sa` on HQ-R1 returns **one** block,
+for 203.0.113.10. Nothing for 203.0.113.14. The canary stayed a canary.
+
+**No OSPF clear was needed.** The SPF quirk from the GRE canary did not
+reappear; routes were present via both tunnels the whole time, so we did not
+run `clear ip ospf process`.
+
+### V3 — proving it is really encrypted
+
+Written up in full in `screenshots/v3-esp-vs-gre-evidence.md`. The short
+version: because only Douala was encrypted, ISP-A and ISP-B gave a
+**before/after comparison in the same capture, at the same moment**.
+
+| Link | Source shown | Destination shown | Type |
+|---|---|---|---|
+| ISP-A (Douala) | DLA-R1 | **203.0.113.2** | **IPsec** |
+| ISP-B (Bafoussam) | BAF-R1 | **224.0.0.5** | **OSPF** |
+
+On the encrypted link an eavesdropper reads two public addresses and nothing
+else. On the plaintext link they read the inner OSPF multicast address
+straight out of the GRE payload.
+
+HQ-R1's own decision log shows the whole onion being built:
+
+```
+The device multicasts out an OSPF Hello packet on Tunnel1.
+The packet received on Tunnel1 needs to be encapsulated in GRE.
+The traffic is interesting traffic and needs to be encrypted ...
+ESP encrypts the received packet.
+An IPSEC (ESP/AH) message is sending out of GigabitEthernet0/0.
+```
+
+and DLA-R1's shows it taken apart again (`ESP finds a matching SPI ... The
+GRE header of the packet is removed and sent to port Tunnel1`). **ISP-A's
+log contains no OSPF line and no GRE line at all** — it reads the outer
+header, decrements the TTL and forwards. That absence is the proof.
+
+**Caveat, recorded honestly.** The readable inner address we can show is the
+OSPF multicast `224.0.0.5`, not a `172.16.x.x` unicast, because no PC or
+server has an IP address until the DHCP and server layers. The principle is
+the same, but the demo will be stronger re-done later — added as **V3b**.
+
+### ⚠ PT limitation: no PDU Details screenshot on Linux
+
+`pt_ui_mode("ui")` answers:
+
+> the GUI is not available (presenting in PT's GUI only works on Windows);
+> the tools will stay headless
+
+So PT's Simulation panel and its "PDU Details" window cannot be captured
+through the MCP on this machine — `pt_screenshot` only ever returns the
+topology canvas.
+
+**Workaround used:** `pt_read_packet_trace` returns the same per-OSI-layer
+text that the PDU Details panel shows, and we saved it to
+`screenshots/v3-esp-vs-gre-evidence.md` with the canvas alongside it. For
+the written report the two packets can be opened by hand in the PT GUI if an
+image is wanted.
+
+### Also noticed: PT's Simple PDU would not fire from a switch SVI
+
+`pt_send_pdu` from BAF-SW1 (Vlan99 172.16.1.162) to HQ-CORE1 reported
+`added` but produced **zero frames** in the event list. The same call
+between two routers worked. Not chased further — the OSPF hellos gave
+better evidence anyway, since they are traffic the tunnel genuinely carries
+rather than traffic we injected.
+
+### State at the end of the canary
+
+| Check | Result |
+|---|---|
+| V1 phase 1 | `QM_IDLE` / `ACTIVE` both ends ✅ |
+| V2 phase 2 | encaps 2→8, decaps 1→7 ✅ |
+| Phase 1 parameters | AES-256 / SHA / pre-share / DH 5 / 86400, identical both ends ✅ |
+| Tunnel1 adjacency | **FULL**, never dropped ✅ |
+| DLA-R1 → 172.16.0.130 | 5/5 ✅ |
+| DLA-R1 → 172.16.1.129 (Bafoussam) | 5/5 ✅ |
+| HQ-R1, anything for 203.0.113.14 | **nothing** — BAF still plaintext ✅ |
+| V3 ESP vs GRE | captured ✅ |
+
+Saved to startup-config on both routers and verified in NVRAM: HQ-R1 140
+lines, DLA-R1 153 lines, both containing `crypto map BANK-MAP` on G0/0.
+Snapshot `pkt/phase-07-ipsec-canary.pkt`.
+
+**Stopping before the other three tunnels.**
