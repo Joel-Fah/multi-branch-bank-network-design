@@ -115,6 +115,12 @@ Run 2026-11-30. Snapshot: `pkt/phase-03-intervlan-routing.pkt`.
 | 3.11 | Configs saved to NVRAM | `write memory` then `pt_backup_config` ×10 | all saved | all 10 verified individually; no silent failures this time | ✅ |
 | 3.12 | Test PCs reverted to DHCP | `pt_host_ip_config mode=dhcp` | DHCP, no lease yet | all 3 on DHCP, 0.0.0.0, no lease (correct — no DHCP server yet) | ✅ |
 
+### ⚠ Open item carried into the WAN / routing layer
+
+| # | Item | Why it matters |
+|---|---|---|
+| 4.1 | **HSRP interface tracking is not configured.** Add `standby <grp> track <uplink> decrement 20` on both cores once the uplinks to HQ-R1/HQ-R2 are addressed. | Without it, a core that loses its uplink stays HSRP active. The effect is **an extra hop via the other core, not a black hole** - provided OSPF forms an adjacency between the cores over a shared VLAN, so not every core SVI may be `passive-interface`. Both cores already have `preempt`, which tracking needs in order to do anything. **Test whether PT accepts `standby track` when we get there.** |
+
 ### ⚠ Open item carried into the HSRP layer
 
 | # | Item | Why it matters |
@@ -152,7 +158,9 @@ Three kinds of test, and all three matter:
 | H1 | HSRP roles are right | `show standby brief` on both cores | HQ-CORE1 **Active** and HQ-CORE2 **Standby** for VLAN 10, 20 and 99; virtual IPs .1, .129, .145 | | ⬜ |
 | H2 | STP root is HQ-CORE1 | `show spanning-tree` / `pt_read_stp` | HQ-CORE1 is root for every VLAN; HQ-ACC3 is no longer root | | ⬜ |
 | H3 | Access uplinks to Core 2 are blocking | `pt_read_stp` on HQ-ACC1–3 | Gi0/1 (to CORE1) forwarding, Gi0/2 (to CORE2) **blocking** on each | | ⬜ |
-| H4 📷 | EtherChannel is bundled | `show etherchannel summary` | Po1 up, Fa0/23 and Fa0/24 both **P** (bundled); STP sees one logical link, neither cable blocked | | ⬜ |
+| H4 📷 | EtherChannel is bundled | `show etherchannel summary` | Po1 up, Fa0/23 and Fa0/24 both **P** (bundled); STP sees one logical link, neither cable blocked | **Not achievable in our PT setup.** PAgP bundled (`Po1(SU)`, both members `P`) but STP did not run over the channel - both ends `Desg`, CORE2 chose a cost-38 path over cost-19, and a loop formed through HQ-ACC3 (both core MACs learned on the wrong ACC3 ports). Built as two plain trunks instead - see D-25 | ⚠️ |
+| H4b | **Replacement for H4:** one inter-core link forwards, one blocks | `show spanning-tree` on both cores, every VLAN | exactly one of Fa0/23 / Fa0/24 forwarding and the other blocking, per VLAN | | ⬜ |
+| H4c 📷 | **Inter-core redundancy still works** (what the bundle would have given us) | shut the forwarding inter-core link, ping VLAN 20 core-to-core throughout, then restore | the blocked link unblocks and VLAN 20 recovers - proves plain trunks keep the redundancy and only lose the bandwidth aggregation | | ⬜ |
 | H5 | HSRP failover and preemption | shut HQ-CORE1's uplinks; ping from a PC throughout; then unshut | HQ-CORE2 becomes Active within a few seconds, a handful of pings lost at most; when CORE1 returns, **preempt** gives it the Active role back | | ⬜ |
 
 ### Layer 5 — ISP and WAN addressing
