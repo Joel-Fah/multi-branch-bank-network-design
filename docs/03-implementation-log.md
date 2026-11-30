@@ -80,6 +80,24 @@ to bite, kept at the top so they are easy to find during a build.
   config** — reading the config alone would suggest DES, and would hide a
   genuine encryption mismatch between two peers, which stops a tunnel from
   negotiating. (Found 2026-11-30.)
+- **OSPF does not run SPF when a tunnel interface is added — you must
+  `clear ip ospf process` on BOTH ends.** After a GRE tunnel came up and the
+  adjacency reached FULL, both routers had a *fully synchronised* LSDB and
+  **zero** OSPF routes. Flooding worked; SPF never ran. The giveaway was the
+  LSA ages: the far router's router-LSA was 1198 s old with **3 links**,
+  generated before the tunnel existed. After the clear it became age 7 with
+  **5 links** and routes appeared instantly. Clearing one end only fixes that
+  end. **A FULL adjacency is not evidence that routing works** — check
+  `show ip route ospf`. (Found 2026-11-30.)
+- **`passive-interface default` does not cover interfaces created later.**
+  `show ip protocols` lists the passive set as a snapshot from when the
+  command was issued; a Tunnel created afterwards never appears in it. Also
+  `no passive-interface Tunnel1` is **rejected outright** — PT will not accept
+  a Tunnel interface as an argument. Convenient here, but it means the command
+  is not the blanket guarantee it is on real IOS. (Found 2026-11-30.)
+- **`description` and `keepalive` are both rejected on a Tunnel interface**
+  in PT. No tunnel descriptions, and no way to detect a dead tunnel faster
+  than the OSPF dead interval. (Found 2026-11-30.)
 - **`copy running-config startup-config` can silently not happen.** On two
   devices the console reset mid-command (`con0 is now available / Press
   RETURN`) and the save never completed, even though nothing looked like an
@@ -1275,3 +1293,116 @@ both. The effect here is benign — both paths genuinely reach the internet, so
 load-sharing works — but it is a difference between the simulation and real
 behaviour, and it is the kind of thing worth not asserting from a textbook
 when the device in front of you says otherwise.
+
+
+---
+
+## 2026-11-30 — Stage 2: four GRE tunnels, OSPF over them, R1/R2 met
+
+### The licence, resolved
+
+Covered in the traps list: `license boot module c2900 technology-package
+securityk9` cannot be applied through the MCP bridge — it needs an
+interactive EULA answer that never appears. Typed in the PT GUI CLI with the
+EULA accepted, it works. All four routers now show
+`security  securityk9  Evaluation  securityk9`, and crypto keywords parse.
+
+### The canary, and the finding that mattered
+
+HQ-R1 ↔ DLA-R1 first. The tunnel came up, the OSPF adjacency reached FULL —
+**and neither router had a single OSPF route.**
+
+The LSDB was complete on both sides: router LSAs from all five routers,
+network LSAs, the type-5 external defaults. So flooding was fine and SPF
+simply had not run. The evidence was in the LSA ages:
+
+```
+172.16.2.245  172.16.2.245   106   0x80000005   5 links   <- DLA-R1, regenerated
+172.16.2.241  172.16.2.241  1198   0x80000009   3 links   <- HQ-R1, STALE
+```
+
+HQ-R1's own router LSA still described the router as it was **before** the
+tunnel existed — three links, no tunnel — so the topology graph had no edge
+to Douala and SPF could not compute a path. `clear ip ospf process` on HQ-R1
+regenerated it (age 7, **5 links**) and HQ immediately learned Douala's
+routes. DLA-R1 still had none until it was cleared too.
+
+**Lesson, now in the traps list: a FULL adjacency is not evidence that
+routing works.** Check the route table.
+
+### Rollout
+
+The other three tunnels built the same way, clearing OSPF on both ends of
+each. **Clearing OSPF on HQ-R1 and HQ-R2 also briefly drops their adjacencies
+to the cores** — expected and self-healing, but worth knowing before doing it
+on a live network.
+
+| Branch | Adjacencies | → HQ servers | → other branch |
+|---|---|---|---|
+| Douala | HQ-R1 FULL (Tu1), HQ-R2 FULL (Tu2) | 5/5 | 5/5 |
+| Bafoussam | HQ-R1 FULL (Tu1), HQ-R2 FULL (Tu2) | 5/5 | 5/5 |
+
+**R1 and R2 are now fully met**, upgraded from the ⚠️ recorded in Layer 5/6.
+Douala and Bafoussam reach each other through HQ, which is hub-and-spoke
+(D-02) working as designed.
+
+BAF-R1's table shows the redundancy directly — every HQ prefix has two
+equal-cost paths, one per tunnel:
+
+```
+O  172.16.0.0  [110/1002] via 172.16.2.17, Tunnel1
+               [110/1002] via 172.16.2.21, Tunnel2
+```
+
+Inter-branch prefixes cost 2001 against 1002 for HQ, correctly reflecting two
+tunnel hops instead of one.
+
+### Correction: the tunnel cost of 1000 is standard IOS, not a PT quirk
+
+I had described the 1000 cost as something PT invents. That was wrong. OSPF
+cost is **reference bandwidth ÷ interface bandwidth**, and a tunnel's default
+bandwidth is 100 kbit/s:
+
+```
+100,000 kbit/s  /  100 kbit/s  =  1000
+```
+
+Real IOS does exactly the same. The useful consequence is unchanged: anything
+reached over a tunnel is naturally far less preferred than a local path,
+which is what we want.
+
+### Keepalive test: rejected
+
+`keepalive 10 3` on a Tunnel interface is rejected by PT. There is therefore
+no way to make a tunnel notice a dead far end faster than OSPF does.
+**V4's expected result stands**: detection by OSPF dead interval, ~40 s.
+
+(Noted honestly: this test was in the canary plan and I skipped it while
+chasing the SPF problem. It was only run when asked for a second time.)
+
+### ⚠ VLAN 999 is looping — observation, with a hypothesis
+
+Prompted by spotting on the canvas that only HQ-ACC1's uplink to HQ-CORE2
+showed an amber marker while ACC2's and ACC3's looked green.
+
+**Observed:**
+
+| Port | VLAN 10 | VLAN 99 | VLAN 999 |
+|---|---|---|---|
+| HQ-ACC1 Gi0/2 | `Altn BLK` | `Altn BLK` | `Altn BLK` |
+| HQ-ACC2 Gi0/2 | `Altn BLK` | `Altn BLK` | **`Desg FWD`** |
+| HQ-ACC3 Gi0/2 | `Altn BLK` | `Altn BLK` | `Altn BLK` |
+| HQ-CORE2 Fa0/24 | `Altn BLK` | `Altn BLK` | **`Desg FWD`** |
+
+For VLAN 999 alone, two ports that should block are forwarding, leaving two
+unbroken loops. Every other VLAN converges correctly on every switch.
+
+**Hypothesis, not a proven cause:** VLAN 999 is the native VLAN, so its
+frames — including PVST+ BPDUs — cross the trunks **untagged**, and PT may
+not reliably associate untagged BPDUs with VLAN 999. A switch that never
+hears its neighbour's VLAN 999 BPDU would declare itself designated, which is
+exactly what we see. We have not proved this and are not asserting it.
+
+**Why it matters even though VLAN 999 has no hosts:** any untagged frame
+arriving on a trunk lands in VLAN 999, and with a loop present the first such
+broadcast becomes a storm. It also undermines the reason the VLAN exists.
