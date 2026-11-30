@@ -62,6 +62,24 @@ to bite, kept at the top so they are easy to find during a build.
   resulting ring is never blocked. Full evidence in D-25. If you need a
   bundle between two switches *and* a redundant path around it, expect this.
   (Found 2026-11-30.)
+- **The securityk9 licence cannot be enabled through the MCP bridge.**
+  `license boot module c2900 technology-package securityk9` returns `[ok]`
+  and stores **nothing** — it never appears in `show running-config`, and
+  `show version` still reports `security  disable  None  None` after a
+  reload. The command needs an interactive EULA answer (`ACCEPT? yes`) that
+  the bridge cannot supply, and no prompt is ever shown. **Type it in the PT
+  GUI CLI instead**, accept the EULA, `write memory`, reload. Confirmed
+  working that way. Note also that `show license all` claims
+  "Active, EULA accepted" while `show version` says `disable` — the two
+  disagree, and `show version` is the one telling the truth.
+  (Found 2026-11-30.)
+- **PT hides `encryption aes 256` from `show running-config` under
+  `crypto isakmp policy`,** even though it is NOT a default (the IOS default
+  is DES). `show crypto isakmp policy` confirms AES-256 is really applied.
+  **Verify phase 1 with `show crypto isakmp policy`, never with the running
+  config** — reading the config alone would suggest DES, and would hide a
+  genuine encryption mismatch between two peers, which stops a tunnel from
+  negotiating. (Found 2026-11-30.)
 - **`copy running-config startup-config` can silently not happen.** On two
   devices the console reset mid-command (`con0 is now available / Press
   RETURN`) and the save never completed, even though nothing looked like an
