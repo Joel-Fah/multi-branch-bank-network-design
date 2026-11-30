@@ -149,7 +149,7 @@ router-on-a-stick.
 | HQ Yaoundé | HQ-R1, HQ-R2 | HQ-CORE1, HQ-CORE2, HQ-ACC1–3, HQ-DMZ-SW | SRV-APP, SRV-DB, SRV-NET, SRV-WEB | 60 |
 | Douala | DLA-R1 | DLA-SW1, DLA-SW2 | — | 30 |
 | Bafoussam | BAF-R1 | BAF-SW1 | — | 20 |
-| ISP (simulated) | ISP-A, ISP-B | — | — | — |
+| ISP (simulated) | ISP-A, ISP-B | — | — | 1 external test host (INTERNET-PC) |
 
 ---
 
@@ -176,8 +176,10 @@ router-on-a-stick.
 | BAF-SW1 | Cisco 2960-24TT | Bafoussam | access switch |
 | ISP-A | Cisco 2911 | ISP | simulated provider router |
 | ISP-B | Cisco 2911 | ISP | simulated provider router |
+| HQ-ADMIN | PC-PT | HQ | administrator workstation, management VLAN 99 (added for the security layer — D-18) |
+| INTERNET-PC | PC-PT | "internet" | external test host, proves NAT works from outside (docs/08 §6.5) |
 
-19 devices in total.
+21 devices in total (19 infrastructure + 2 added for the security layer).
 
 ---
 
@@ -221,7 +223,9 @@ All three Gigabit ports are used on both edge routers — there is no spare.
 |---|---|---|---|---|---|
 | HQ-ACC1 | Gi0/1 | HQ-CORE1 | Fa0/1 | crossover | uplink A, trunk |
 | HQ-ACC1 | Gi0/2 | HQ-CORE2 | Fa0/1 | crossover | uplink B, trunk |
-| HQ-ACC1 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 (Fa0/21–24 spare) |
+| HQ-ACC1 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 |
+| HQ-ACC1 | Fa0/21 | HQ-ADMIN | Fa0 | straight | access VLAN 99 — administrator workstation (D-18) |
+| HQ-ACC1 | Fa0/22–24 | — | — | — | spare |
 | HQ-ACC2 | Gi0/1 | HQ-CORE1 | Fa0/2 | crossover | uplink A, trunk |
 | HQ-ACC2 | Gi0/2 | HQ-CORE2 | Fa0/2 | crossover | uplink B, trunk |
 | HQ-ACC2 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 (Fa0/21–24 spare) |
@@ -265,6 +269,7 @@ All three Gigabit ports are used on both edge routers — there is no spare.
 | ISP-B | G0/0 | HQ-R2 | G0/0 | crossover | routed |
 | ISP-B | G0/1 | BAF-R1 | G0/0 | crossover | routed |
 | ISP-B | G0/2 | ISP-A | G0/2 | crossover | routed, provider backbone |
+| ISP-A | Gi0/0/0 | INTERNET-PC | Fa0 | crossover | routed, 198.51.100.1/24 — on an added HWIC-1GE-SFP + GLC-T in slot 0/0 (docs/08 §6.5) |
 
 ---
 
@@ -331,9 +336,19 @@ add another loop and more spanning tree to manage for very little gain. It is a
 conscious trade-off rather than an oversight, which is why it is written down
 here.
 
-**Spare capacity.** Each HQ access switch uses Fa0/1–20 for PCs and keeps
-Fa0/21–24 free, so each floor can take four more PCs without new hardware.
-Douala uses 15 of 24 ports per switch and Bafoussam 20 of 24.
+**Spare capacity.** Each HQ access switch uses Fa0/1–20 for PCs. HQ-ACC1 also
+uses Fa0/21 for the administrator workstation (D-18), leaving it three spare
+ports; HQ-ACC2 and HQ-ACC3 keep four each. Douala uses 15 of 24 ports per
+switch and Bafoussam 20 of 24.
+
+**Two devices were added after the original design**, both for the security
+layer: HQ-ADMIN (an administrator workstation in the management VLAN, so that
+SSH and the MGMT-ONLY ACL can actually be tested from a legitimate source) and
+INTERNET-PC (a host genuinely outside the bank, so that NAT and the DMZ rules
+can be tested from where a real attacker or customer would be). Neither
+changes the addressing plan — HQ-ADMIN takes the next free address in the
+management /28, and INTERNET-PC is on a documentation range outside our
+block.
 
 **STP root and HSRP alignment is a later layer.** Layer 1 is cabling only. The
 intent is recorded here so that the later layer has something to be checked

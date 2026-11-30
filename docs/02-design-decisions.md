@@ -708,6 +708,213 @@ what we have.
 
 ---
 
+## D-18 — A dedicated administrator workstation, HQ-ADMIN
+
+**What we chose**
+
+One PC, HQ-ADMIN, at 172.16.0.151/28 in the management VLAN 99, on HQ-ACC1
+port Fa0/21.
+
+**Other options we considered**
+
+- Manage the network from an ordinary staff PC in the user VLAN.
+- Manage from a server in the servers VLAN.
+- No admin workstation at all; manage over the console.
+
+**Why we chose this**
+
+Without it, the MGMT-ONLY ACL cannot actually be tested. That ACL permits
+only sources in 172.16.0.144/28 to open a VTY session — and until this PC
+existed, the only addresses in that subnet were switch SVIs, which cannot
+originate an SSH session to another device in Packet Tracer. We would have
+had an access control we could assert but not demonstrate, which is worth
+nothing in a report.
+
+It also makes the *negative* tests meaningful: SSH from HQ-ADMIN succeeds,
+SSH from a user PC is refused by the ACL before any password is asked for.
+That pair of results is the proof the control works.
+
+Managing from a user-VLAN PC was rejected because it defeats the purpose of
+having a management VLAN at all — the whole idea is that the management plane
+is reachable only from a controlled place. Putting the admin machine in the
+servers VLAN would mean the servers VLAN needed management access rights,
+widening what that VLAN is allowed to do.
+
+It takes the next free address in the management /28 (.145 VIP, .146–.147
+cores, .148–.150 access switches, so **.151**), and one spare access port on
+HQ-ACC1, leaving three.
+
+---
+
+## D-19 — SERVERS-PROTECT is placed at the destination, breaking the usual rule
+
+**What we chose**
+
+The extended ACL SERVERS-PROTECT is applied **outbound on interface Vlan20 of
+both cores** — at the destination — rather than near each source.
+
+**Other options we considered**
+
+- Follow the textbook rule: apply extended ACLs close to the source, i.e.
+  inbound on Vlan10 at HQ and inbound on the links carrying branch and VPN
+  traffic.
+- No ACL at all, relying on VLAN separation alone.
+
+**Why we chose this**
+
+The rule "extended ACL close to the source" exists to stop unwanted traffic
+early so it does not waste bandwidth crossing the network. That is a good
+rule and here it loses to a better one.
+
+We have **five sources** — HQ users, Douala users, Bafoussam users, the VPN
+pool and the management VLAN — in three sites, arriving by different paths.
+We have **one destination VLAN**. Applying at the source means writing the
+same list five times, keeping five copies identical, and remembering every
+one of them whenever a server changes. Miss a copy and there is a hole, and
+nothing announces it.
+
+Applying it on the way into VLAN 20 gives a **single doorway**. Every packet
+from every source, by every path, has to pass the same list. One list to
+write, one to review, one to change. For a control whose entire purpose is
+"nothing reaches these servers except what is listed", one chokepoint is much
+more trustworthy than five copies that must agree.
+
+The cost is that denied traffic is carried across the LAN before being
+dropped. At this scale that is negligible.
+
+**The catch, stated honestly:** there are two cores, so there are two copies
+anyway, and they must stay identical. If a rule is added to HQ-CORE1 and not
+HQ-CORE2, the network behaves differently depending on which core is HSRP
+active — a bug that only appears after a failover, which is the worst kind.
+Any change to this ACL is a change to **both** cores, and the test plan has
+to check both.
+
+---
+
+## D-20 — No inbound ACL on the internet-facing interfaces
+
+**What we chose**
+
+No ACL is applied inbound on G0/0 of HQ-R1, HQ-R2, DLA-R1 or BAF-R1. Inbound
+protection comes from PAT plus the narrow static NAT entries for the web
+server.
+
+**Other options we considered**
+
+- Write an inbound ACL permitting established traffic and denying the rest.
+- A stateful firewall (Cisco ASA, or IOS Zone-Based Firewall).
+
+**Why we chose this**
+
+An ACL is **stateless**: it judges each packet alone, with no memory of what
+came before. It cannot tell a reply to one of our users' web requests from an
+unsolicited packet sent by an attacker.
+
+So an inbound ACL that still lets staff browse would have to permit the
+replies — and since replies come from arbitrary servers on arbitrary ports,
+"permit the replies" collapses into "permit inbound TCP from anywhere". That
+is not a filter. Worse, it would *look* like protection in the configuration
+and in the report, which is more dangerous than having nothing, because it
+invites everyone to stop thinking about it.
+
+The honest position is: with the tools available, PAT already drops
+unsolicited inbound traffic, because such a packet has no entry in the
+translation table and the router has nowhere to send it. **That is a side
+effect of address translation, not a security control** — it keeps no state
+about TCP flags or connection validity and does nothing about attacks carried
+inside permitted traffic.
+
+A stateful firewall is the right answer and is listed as the top future
+improvement. We are not adding one because the project's scope is routing,
+switching and VPN, and a half-hearted stateless imitation would be worse than
+naming the gap clearly.
+
+---
+
+## D-21 — Port security violation mode: shutdown
+
+**What we chose**
+
+`switchport port-security violation shutdown` on access ports, with
+`maximum 1` and sticky MAC learning.
+
+**Other options we considered**
+
+- `protect` — silently drop frames from unknown MACs.
+- `restrict` — drop them, log, and increment a counter.
+- No port security.
+
+**Why we chose this**
+
+The three modes differ in what happens when an unexpected MAC appears:
+
+| Mode | Drops traffic | Logs | Port stays up |
+|---|---|---|---|
+| protect | yes | **no** | yes |
+| restrict | yes | yes | yes |
+| shutdown | yes | yes | **no — err-disabled** |
+
+`protect` was rejected immediately: it fails silently. Something suspicious
+happens and nobody ever finds out, which for a bank is the worst of the
+three.
+
+Between `restrict` and `shutdown`, the question is whether an unexpected
+device on a bank's access port is routine or serious. We decided it is
+serious. Shutting the port is **failing closed**: whatever was plugged in gets
+nothing at all, and a human has to look at it before the port works again.
+`restrict` keeps the port alive and relies on somebody reading the logs,
+which in practice means nobody notices for weeks.
+
+**What this costs us, said plainly:** a legitimate change breaks the port. Swap
+a PC, replace a faulty network card, move someone's desk, and the port goes
+err-disabled and stays dead until an administrator clears it. That is real
+operational pain and it is the reason many organisations choose `restrict`.
+
+For a bank we think fail-closed is the right trade, and the pain can be
+reduced with `errdisable recovery cause psecure-violation` plus a timer, so
+the port retries itself after a few minutes instead of waiting for a human.
+That is listed as a future improvement rather than configured now, because
+auto-recovery also weakens the control.
+
+---
+
+## D-22 — Unused ports go in VLAN 998 PARKING, not in the native VLAN
+
+**What we chose**
+
+A separate VLAN 998 named PARKING. Every unused switch port is put into it
+**and** shut down.
+
+**Other options we considered**
+
+- Leave unused ports in VLAN 1 (the Packet Tracer default).
+- Put unused ports in VLAN 999, the native VLAN we already created.
+- Shut the ports down but leave them in whatever VLAN they are in.
+
+**Why we chose this**
+
+Leaving unused ports enabled in VLAN 1 is the default and it is an open door:
+anyone who can reach the switch physically plugs in and is on the network,
+with no authentication at all.
+
+**Why not VLAN 999, which is already unused?** This is the part worth
+understanding, because reusing it looks tidy and is actually a mistake.
+
+VLAN 999 is the **native VLAN** on every trunk (D-11). We created it, and
+deliberately put no ports in it, for one specific reason: a double-tagging
+VLAN-hopping attack needs the attacker to be in the native VLAN. With nothing
+in VLAN 999, there is no port an attacker can start from.
+
+Parking unused ports in VLAN 999 would hand that straight back. Every spare
+port in the building would become a position in the native VLAN — exactly the
+foothold D-11 was designed to remove. The two VLANs have to be different, and
+VLAN 998 exists only to keep them apart.
+
+Shutting the port down as well is belt and braces: if someone later re-enables
+a port without thinking, it is still in a VLAN that goes nowhere.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.

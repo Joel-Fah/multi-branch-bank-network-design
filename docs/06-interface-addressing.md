@@ -27,6 +27,7 @@ automatically.**
 | HSRP virtual IPs | The whole point is that the address never changes, even when the active router does. |
 | Servers (SRV-APP, SRV-DB, SRV-NET, SRV-WEB) | Clients and DNS records point at them by address. A database server that moved would break the banking application. |
 | Switch management SVIs | I need to be able to SSH to a known address, especially when something is broken. |
+| HQ-ADMIN, the administrator workstation | it is the only source the MGMT-ONLY ACL permits, so its address has to be predictable and inside 172.16.0.144/28. |
 | Tunnel and loopback interfaces | They are referenced by the other end of the tunnel and by the routing protocol. |
 
 | Gets DHCP | Why |
@@ -168,6 +169,7 @@ section 7) but logically in VLAN 20 like the others.
 | HQ-ACC1 | SVI Vlan99 | 99 | 172.16.0.148 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
 | HQ-ACC2 | SVI Vlan99 | 99 | 172.16.0.149 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
 | HQ-ACC3 | SVI Vlan99 | 99 | 172.16.0.150 | 255.255.255.240 | 172.16.0.145 | L2 switch, needs `ip default-gateway` |
+| HQ-ADMIN | Fa0 | 99 | 172.16.0.151 | 255.255.255.240 | 172.16.0.145 | administrator workstation, static — on HQ-ACC1 Fa0/21 (D-18) |
 | HQ-DMZ-SW | — | — | **none — console only** | — | — | Deliberate: no management path into the DMZ. See D-13 in docs/02-design-decisions.md |
 
 ### VLAN 30 — DMZ (172.16.0.176/29)
@@ -322,6 +324,20 @@ Bafoussam–HQ-R2.
 | ISP-B | G0/0 | — | 203.0.113.5 | 255.255.255.252 | — | to HQ-R2 |
 | ISP-B | G0/1 | — | 203.0.113.13 | 255.255.255.252 | — | to BAF-R1 |
 | ISP-B | G0/2 | — | 203.0.113.18 | 255.255.255.252 | — | to ISP-A (provider backbone) |
+| ISP-A | Gi0/0/0 | — | 198.51.100.1 | 255.255.255.0 (/24) | — | added HWIC-1GE-SFP + GLC-T, slot 0/0 — the "internet" segment |
+| INTERNET-PC | Fa0 | — | 198.51.100.10 | 255.255.255.0 | 198.51.100.1 | external test host, static (docs/08 §6.5) |
 
-203.0.113.0/24 is a documentation range (RFC 5737), used here to stand in for
-real public addresses. It is not taken from our 172.16.0.0/22 block.
+203.0.113.0/24 **and** 198.51.100.0/24 are documentation ranges (RFC 5737),
+used here to stand in for real public addresses. Neither is taken from our
+172.16.0.0/22 block.
+
+- **203.0.113.0/24** is the customer-to-provider space: the /30s joining each
+  of our routers to the ISP, and the provider backbone.
+- **198.51.100.0/24** stands for "somewhere out on the internet". Only
+  INTERNET-PC and ISP-A's new interface use it, so that NAT and the DMZ rules
+  can be tested from genuinely outside the bank.
+
+> Note: docs/01 §7 currently lists only 203.0.113.0/24 under public
+> addressing. It should gain 198.51.100.0/24 as the "internet" segment —
+> flagged rather than edited, because docs/01 is the addressing source of
+> truth and that is my call to make.
