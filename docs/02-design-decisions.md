@@ -1167,6 +1167,70 @@ the property that actually matters.
 
 ---
 
+## D-26 — The core-to-core OSPF adjacency runs over VLAN 99
+
+**What we chose**
+
+HQ-CORE1 and HQ-CORE2 form their OSPF adjacency over **VLAN 99, the
+management VLAN**. Both cores use `passive-interface default`, then
+`no passive-interface` on Vlan99, on the routed uplinks (Gi0/1), and on the
+tunnel interfaces where they apply.
+
+**Other options we considered**
+
+- VLAN 20, the servers VLAN.
+- VLAN 10, the users VLAN.
+- A dedicated point-to-point transit VLAN just for the adjacency.
+- No adjacency between the cores at all — let them reach each other only
+  through the edge routers.
+
+**Why we chose this**
+
+The cores need to be OSPF neighbours so that if one loses its uplink it can
+still reach the rest of the network through the other. That matters for the
+interface tracking in open item 4.1: tracking lowers the failing core's HSRP
+priority so the healthy one takes over, and the failing core then forwards
+through its neighbour. With an adjacency, losing an uplink costs **an extra
+hop**; without one, it is a **black hole**.
+
+So the question is which VLAN the adjacency should live on, and the answer
+comes straight from a failure we have already seen.
+
+**VLAN 99 is the only core VLAN carried on both the inter-core trunks and the
+access uplinks.** VLAN 10 is too, but it is the user VLAN and we would rather
+not run a routing protocol across it. VLAN 20 is **pruned from the access
+trunks** (Layer 2, deliberately), so an adjacency there would depend entirely
+on the inter-core link.
+
+That dependency is not theoretical. During the EtherChannel experiments the
+inter-core link went down and **VLAN 20 split into two segments with two STP
+roots and two HSRP Actives**, while VLANs 10 and 99 survived by routing the
+long way round through an access switch (D-25). An OSPF adjacency on VLAN 20
+would have dropped at exactly the moment it was most needed. On VLAN 99 it
+survives, because it can re-form through any of the three access switches.
+
+A **dedicated transit VLAN** is the textbook-tidy answer and we rejected it
+for the same reason: it would exist only on the inter-core trunks, so it
+would carry precisely the single dependency we are trying to avoid. Tidier
+and more fragile.
+
+Running no adjacency at all was rejected because it makes tracking useless,
+and tracking is what stops a half-failed core from black-holing traffic.
+
+**The trade-off, stated honestly**
+
+Using the management VLAN as a routing-protocol transit mixes two roles. A
+large network would separate them, and `passive-interface default` is what
+keeps the mixing contained — OSPF speaks only on the interfaces we name, so
+it never appears on the user or server VLANs.
+
+**One thing to watch:** `passive-interface default` means every new interface
+is silent until explicitly enabled. If a future adjacency does not form, the
+first thing to check is whether its interface was ever taken out of passive.
+It is a quiet failure mode and it is in the test plan as R1.
+
+---
+
 ## Known Packet Tracer limitations
 
 > Placeholder — anything PT cannot simulate, and the workaround used instead.

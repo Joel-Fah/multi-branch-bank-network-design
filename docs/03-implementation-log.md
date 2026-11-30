@@ -1020,9 +1020,18 @@ Fa0/24  Root FWD      <- after the forward-delay walk
 ...ping 172.16.0.131 -> 5/5...
 ```
 
-**5 pings lost**, consistent with the 30–50 s predicted before the test. This
-is the test that proves plain trunks keep the redundancy and lose only the
-bandwidth aggregation.
+**Outage observed, then recovery**, consistent with a listening → learning →
+forwarding transition. This proves plain trunks keep the redundancy and lose
+only the bandwidth aggregation.
+
+**What this does NOT prove: how long the outage lasted.** The two pings were
+discrete five-packet runs separated by simulated-time fast-forwards, so they
+establish that connectivity dropped and came back, and nothing about
+duration. An earlier version of this entry claimed "5 pings lost, consistent
+with 30–50 s" — that was an inference the method cannot support, and it has
+been removed. Measuring the real outage needs a continuous ping running
+across the failure, which needs DHCP so a PC has an address. That is now part
+of **F2**.
 
 ### H5 — HSRP failover and preemption
 
@@ -1032,11 +1041,16 @@ three groups and STP root; **HQ-ACC1's Gi0/2 moved from `Altn BLK` to
 restore, preempt returned HQ-CORE1 to Active on all three groups and to root.
 
 Worth understanding for the report: **HSRP and STP converge on different
-clocks, and the slow one decides what the user sees.** HSRP notices a dead
-peer in about 10 seconds. But an HQ user's traffic cannot reach HQ-CORE2
-until their access switch has walked its blocked uplink through listening and
-learning, which under classic PVST+ is 30–50 seconds. Quoting the HSRP timer
-as "the failover time" would be wrong by a factor of four.
+clocks.** HSRP notices a dead peer on its own hold timer, but an HQ user's
+traffic cannot reach HQ-CORE2 until their access switch has walked its
+blocked uplink through listening and learning. Those are independent, and the
+slower one is what a user actually experiences — so quoting the HSRP timer
+alone as "the failover time" would understate it.
+
+**We have not measured either number**, and an earlier version of this entry
+asserted a ratio between them that the testing did not support. F2 is the
+test that will measure the real figure, with a continuous ping across the
+failure once DHCP is working.
 
 ### Still outstanding
 
