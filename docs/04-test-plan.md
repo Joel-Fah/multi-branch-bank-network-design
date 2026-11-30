@@ -25,7 +25,33 @@ remember to move every screenshot out of `~/PacketTracerMCP/` by hand.
 
 ## Layer 1 — Devices and cabling
 
-> Placeholder.
+Run 2026-11-30. Snapshot: `pkt/phase-01-devices-cabling.pkt`.
+
+| # | Test | Command / action | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| 1.1 | All devices created | `pt_query_topology` | 31 design devices, correct models | 31 created as planned (plus 3 PT-generated Power Distribution Devices — see log) | ✅ |
+| 1.2 | Device names match the design | `pt_query_topology`, screenshot | hostnames as display names | all 31 match docs/05 exactly | ✅ |
+| 1.3 | All links created | `pt_query_topology` | 36 links | 36 links | ✅ |
+| 1.4 | Links on the planned interfaces | compare dump to the port map | every link on the exact interface pair | matches row for row | ✅ |
+| 1.5 | Cable types correct | `pt_query_topology` | 14 crossover, 22 straight | 14 cross, 22 straight as planned | ✅ |
+| 1.6 | Switch-side links up | `pt_health_check`, `pt_read_stp` | all 25 non-router links up | 25 up | ✅ |
+| 1.7 | Port count per switch | `pt_read_stp` | matches the design per switch | 7/6/4/4/4/1/3/3/2 — all match | ✅ |
+| 1.8 | No duplicate IPs / no anomalies | `pt_health_check` | none (nothing addressed yet) | 0 duplicate IPs | ✅ |
+| 1.9 | Router links up | `pt_health_check` | — | 11 links down: router interfaces are `shutdown` by default. **Deferred, not failed** — cable types verified against the design on paper, to be proven in the layer that enables the interfaces | ⬜ |
+| 1.10 | STP sees the intended loops | `pt_read_stp` | 3 rings at HQ, blocked ports | loops present, STP blocking; 4 separate L2 islands because router links are down (expected) | ✅ |
+
+Layer 1 verdict: cabling is correct and matches the design. Two things are
+deliberately left wrong for now and must be fixed in later layers:
+
+- **HQ-ACC3 is the STP root** instead of HQ-CORE1, because no priorities are
+  set and it has the lowest MAC. To be fixed in the HSRP/STP/EtherChannel
+  layer, where the root must be aligned with the HSRP active device.
+- **One of the two CORE1–CORE2 cables is blocked by STP**, because
+  EtherChannel is not configured yet. Bundling them will recover that
+  bandwidth.
+
+Test 1.9 stays open until the interface-addressing layer enables the router
+ports.
 
 ## Layer 2 — VLANs and trunks
 

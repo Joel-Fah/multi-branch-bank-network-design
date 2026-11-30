@@ -218,3 +218,149 @@ Artifacts: `scratch/smoke-test.pkt` (43,525 bytes), `screenshots/smoke-test.png`
 The toolchain works end to end: the MCP can create devices, cable them, address
 hosts, run commands inside PT and read switch state back. Ready to start the
 real build.
+
+---
+
+## 2026-11-30 — Layer 1: devices and cabling
+
+### What was done
+
+Built the physical topology from docs/05-topology-and-cabling.md: 31 devices
+and 36 links, in a fresh Packet Tracer file. **No configuration at all** — no
+IOS commands, no hostnames set on the devices themselves, no VLANs, no IP
+addresses. Device names are Packet Tracer display names only.
+
+The device and link list was approved before anything was built, as required
+by CLAUDE.md rule 5 (paper first).
+
+Built by hand with `pt_add_device` and `pt_add_link`, not `pt_full_build` or
+`pt_plan_topology` (rule 2).
+
+### Devices created (31)
+
+| Type | Model | Count | Names |
+|---|---|---|---|
+| Routers | 2911 | 6 | HQ-R1, HQ-R2, DLA-R1, BAF-R1, ISP-A, ISP-B |
+| Core switches | 3560-24PS | 2 | HQ-CORE1, HQ-CORE2 |
+| Switches | 2960-24TT | 7 | HQ-ACC1–3, HQ-DMZ-SW, DLA-SW1, DLA-SW2, BAF-SW1 |
+| Servers | Server-PT | 4 | SRV-APP, SRV-DB, SRV-NET, SRV-WEB |
+| PCs | PC-PT | 12 | HQ-PC01–06, DLA-PC01–04, BAF-PC01–02 |
+
+Two representative PCs per access switch, on Fa0/1 and Fa0/2, per D-10.
+
+### Links created (36)
+
+All 36 links were created on exactly the interfaces in the port map, with the
+cable types from the plan: 14 crossover, 22 straight-through. `pt_query_topology`
+confirms every one; the list matches the design row for row.
+
+### Result: 25 links up, 11 links down — this is expected
+
+`pt_health_check` reported "22 link(s) down". Those 22 are *port endpoints*,
+which is 11 links, and every one of them has a router on at least one end:
+
+| Link | Reason |
+|---|---|
+| HQ-R1 ↔ ISP-A, HQ-CORE1, HQ-DMZ-SW | router ports |
+| HQ-R2 ↔ ISP-B, HQ-CORE2, HQ-DMZ-SW | router ports |
+| DLA-R1 ↔ ISP-A, DLA-SW1 | router ports |
+| BAF-R1 ↔ ISP-B, BAF-SW1 | router ports |
+| ISP-A ↔ ISP-B | router ports |
+
+**This is not a fault.** On a Cisco router every interface is
+administratively shut down by default, and stays down until someone types
+`no shutdown`. Switch ports are the opposite — they come up enabled. So a
+freshly cabled network always looks like this: every switch-to-switch,
+switch-to-PC and switch-to-server link is up, and every router link is down
+until the interfaces are turned on.
+
+Turning them on is configuration, so it belongs to the layer that addresses
+the interfaces, not to this one. **Noted honestly:** a wrong cable type would
+*also* show as a down link, so for these 11 links the cabling is verified
+against the design on paper (the cable type recorded on each link matches the
+plan) but not yet proven by Packet Tracer. They will be proven the moment the
+interfaces are enabled. This is recorded as test 1.9 in docs/04-test-plan.md.
+
+The 25 switch-side links are proven up now.
+
+### Verification by spanning tree
+
+`pt_read_stp` turned out to be the most useful check, because the port count
+per switch proves which links are really up:
+
+| Switch | Ports in STP | Expected |
+|---|---|---|
+| HQ-CORE1 | 7 | Fa0/1,2,3 (access) + Fa0/10,11 (servers) + Fa0/23,24 (to CORE2) ✓ |
+| HQ-CORE2 | 6 | Fa0/1,2,3 + Fa0/10 (SRV-NET) + Fa0/23,24 ✓ |
+| HQ-ACC1/2/3 | 4 each | 2 PCs + 2 uplinks ✓ |
+| HQ-DMZ-SW | 1 | SRV-WEB only (both router ports down) ✓ |
+| DLA-SW1 | 3 | 2 PCs + link to DLA-SW2 ✓ |
+| DLA-SW2 | 3 | 2 PCs + link to DLA-SW1 ✓ |
+| BAF-SW1 | 2 | 2 PCs only (router port down) ✓ |
+
+Every count matches the design exactly.
+
+STP reported "Not converged: VLAN 1: 4 different root IDs". **Also expected,
+and also not a fault.** With all router links down the switches form four
+separate layer-2 islands, and each island elects its own root:
+
+1. HQ main island (CORE1, CORE2, ACC1, ACC2, ACC3) — one root, agreed by all five
+2. HQ-DMZ-SW on its own
+3. Douala (DLA-SW1 + DLA-SW2) — one root
+4. BAF-SW1 on its own
+
+Separate islands are *supposed* to have separate roots. They will merge into
+one STP domain only once the routers are up and routing, and in fact they will
+stay separate at layer 2 even then, because a router breaks a broadcast
+domain. The four islands are the correct picture.
+
+### Two findings worth keeping
+
+**HQ-ACC3 was elected root, not HQ-CORE1.** No priorities are configured yet,
+so the election falls back to the lowest bridge MAC address, and HQ-ACC3
+happens to have it (0002.4A06.4639). This is the wrong switch to be root — an
+access switch should never be the root — and it confirms why
+docs/05-topology-and-cabling.md section 6 says the root has to be set
+explicitly in the HSRP/STP/EtherChannel layer. Left as it is for now, on
+purpose, so the "before" state is recorded.
+
+**The core-to-access uplinks really are running at 100 Mbps.** HQ-ACC1 reports
+a root path cost of 38 to reach HQ-ACC3, which is 19 + 19 — and a cost of 19
+is the standard STP cost for a 100 Mbps link (a 1 Gbps link would be 4). This
+confirms the note made during planning: a FastEthernet port on the core meeting
+a Gigabit port on the access switch negotiates down to 100 Mbps. It is forced
+by the hardware (the 3560-24PS has only two Gigabit ports and one is taken by
+the router), not a mistake, but it is worth a sentence in the report.
+
+Also visible in the screenshot: spanning tree is currently blocking one of the
+two cables between HQ-CORE1 and HQ-CORE2. That is correct for right now,
+because EtherChannel has not been configured yet, so STP sees two parallel
+links and must block one to avoid a loop. Bundling them into an EtherChannel
+in a later layer is exactly what stops that waste.
+
+### Problem: Packet Tracer invents extra devices
+
+`pt_query_topology` reports **34** devices, not 31. The extra three are called
+`Power Distribution Device1`, `2` and `3`, and Packet Tracer created them on
+its own as devices were added — one appeared during the smoke test too.
+
+They are artifacts of PT's Physical workspace (rack power), they have no links,
+and they do not appear on the logical canvas at all, as the screenshot shows.
+They were left in place rather than deleted: they are not part of the design,
+but they are PT's own objects and deleting things in the simulator that we do
+not fully understand is more risk than the tidiness is worth. Recorded here so
+the device count discrepancy is not a mystery later.
+
+### Artifacts
+
+- `pkt/phase-01-devices-cabling.pkt` (137,441 bytes)
+- `screenshots/phase-01-devices-cabling.png` (1796×731)
+
+The screenshot shows green triangles on all 25 switch-side links, red on the
+11 router links, and amber on the STP-blocked ports.
+
+### Next layer
+
+VLANs and trunks, which needs docs/01-addressing-plan.md and
+docs/06-interface-addressing.md complete and approved first (rule 5).
+docs/06 is still an empty template.
