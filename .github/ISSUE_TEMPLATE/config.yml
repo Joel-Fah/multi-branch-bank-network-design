@@ -1,0 +1,7 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Something that should not be public
+    url: https://github.com/Joel-Fah/multi-branch-bank-network-design/blob/main/SECURITY.md
+    about: >-
+      If you found a real credential, a real address or personal information,
+      read SECURITY.md first — report it without reproducing the value.

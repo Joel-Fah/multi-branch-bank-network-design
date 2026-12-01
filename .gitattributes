@@ -1,0 +1,37 @@
+# Normalise line endings for text we edit, so a clone on Windows and a clone
+# on Linux produce identical diffs.
+* text=auto eol=lf
+
+# --- Cisco / network files ---
+# Device configurations are text, but IOS output arrives with CRLF. Store
+# them LF so the backups diff cleanly between layers.
+*.cfg    text eol=lf
+*.txt    text eol=lf
+
+# --- Documentation ---
+*.md     text eol=lf diff=markdown
+*.cff    text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+
+# --- Binary: never line-ending-converted, never diffed as text ---
+# Packet Tracer files are compressed XML. A text diff of one is meaningless
+# and a line-ending conversion would corrupt it.
+*.pkt    binary
+*.pka    binary
+*.pkz    binary
+
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.pdf    binary
+*.zip    binary
+*.docx   binary
+
+# --- Language statistics on GitHub ---
+# This is a networking project, not a software one. Stop GitHub reporting it
+# as whatever language it guesses the configuration files are.
+configs/**      linguist-language=Text
+docs/**         linguist-documentation
+screenshots/**  linguist-documentation

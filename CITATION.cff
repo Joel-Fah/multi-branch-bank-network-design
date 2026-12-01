@@ -1,0 +1,45 @@
+cff-version: 1.2.0
+title: >-
+  Multi-Branch Bank Network — Design and Implementation
+message: >-
+  If you use this project, or build on its design or its documentation,
+  please cite it as below.
+type: dataset
+authors:
+  - given-names: Joel
+    family-names: Fah
+    alias: Joel-Fah
+repository-code: >-
+  https://github.com/Joel-Fah/multi-branch-bank-network-design
+abstract: >-
+  A university coursework project for Network Design and Implementation: the
+  network of a bank with three sites — headquarters in Yaounde and branches in
+  Douala and Bafoussam — designed from a written brief and then built and
+  tested in Cisco Packet Tracer. The whole address plan is calculated by hand
+  from a single 172.16.0.0/22 block using variable-length subnet masking, and
+  the design adds redundancy at headquarters (two edge routers, two core
+  switches, HSRP with interface tracking), four GRE-over-IPsec tunnels joining
+  the branches to both headquarters routers, centralised DHCP, DNS, NTP,
+  syslog, web, application and mail services, network address translation and
+  access control lists, and SSH-only device management. Every requirement is
+  demonstrated by a recorded test rather than asserted, and the simulator's
+  limitations are documented alongside the design rather than hidden.
+keywords:
+  - computer networking
+  - subnetting
+  - VLSM
+  - Cisco Packet Tracer
+  - network design
+  - VLAN
+  - OSPF
+  - HSRP
+  - IPsec
+  - GRE
+  - DHCP
+  - network address translation
+  - access control lists
+  - coursework
+license: CC-BY-4.0
+license-url: 'https://creativecommons.org/licenses/by/4.0/'
+date-released: '2026-12-01'
+version: '1.0.0'

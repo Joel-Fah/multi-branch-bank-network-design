@@ -34,3 +34,27 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# --- Never commit a credential or a token ---
+# Nothing in this project should ever need one, so these patterns exist to
+# catch an accident rather than to exclude something that exists.
+*.env
+.env.*
+*token*
+*secret*
+*credential*
+*.key
+*.pem
+id_rsa*
+.claude/settings.local.json
+
+# --- Generated deliverables ---
+# The report is written in Markdown; the exported copies are rebuilt from it
+# and do not belong in version control.
+docs/report/*.docx
+docs/report/*.pdf
+docs/report/*.odt
+docs/report/*.html
+
+# --- Agent / tooling state ---
+.claude/
