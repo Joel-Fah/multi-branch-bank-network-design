@@ -170,6 +170,14 @@ to bite, kept at the top so they are easy to find during a build.
 - **An SVI ACL is only crossed by INTER-VLAN traffic.** Two hosts in the
   same VLAN are switched and never touch the SVI, so they cannot test an
   ACL applied to it. Probe from a different VLAN.
+- **The source address of an ICMP "Destination host unreachable" names
+  the device that filtered the packet.** With SERVERS-PROTECT on both
+  cores, a deny from 172.16.0.2 means HQ-CORE1 dropped it and one from
+  172.16.0.3 means HQ-CORE2 did — which is how we proved the standby
+  core's ACL copy really works.
+- **A security control on one half of a redundant pair is not a control.**
+  Always force the failover and re-run the test on the standby, or the
+  first real failover removes the protection silently.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2550,3 +2558,126 @@ The SVI outbound ACL question is **still unanswered**, and it is the
 question the whole ACL design depends on (docs/08 §2.5). It has to be
 re-run after PT is restarted — carefully, one core at a time, with a
 snapshot first.
+
+## 2026-12-01 — Layer 9: SERVERS-PROTECT on both cores
+
+### The SVI outbound ACL works — docs/08 §2.5's worry does not apply
+
+Re-run after the crash, on **HQ-CORE1 only**, with a snapshot first:
+
+```
+ip access-list extended ACL-SVI-TEST
+ deny icmp any host 172.16.0.132
+ permit ip any any
+!
+interface Vlan20
+ ip access-group ACL-SVI-TEST out
+```
+
+| From HQ-PC01 (VLAN 10) | Result |
+|---|---|
+| → 172.16.0.132 with the ACL | **0/4**, `Destination host unreachable` from 172.16.0.2 |
+| → 172.16.0.134 with the ACL | **4/4** |
+| → 172.16.0.132 after removal | **3/3**, baseline restored |
+
+```
+deny icmp any host 172.16.0.132   (4 match(es))
+permit ip any any                 (19 match(es))
+```
+
+Four matches for four pings. The ACL is **enforced**, and the reply comes
+from the core itself (an ICMP unreachable), not a black hole. So the
+**outbound SVI design stands** and the §2.5 fallback is not needed.
+
+Note the unreachable is a useful diagnostic in its own right: the source
+address of the ICMP error tells you **which core did the filtering**.
+
+### The crash was not caused by the SVI ACL
+
+The identical command sequence — the same ACL, the same
+`ip access-group ... out` on `Vlan20` — was later applied to **HQ-CORE2**
+without incident. That removes the SVI ACL as the explanation for the
+crash recorded earlier, and leaves the "second 3560 touched in quick
+succession" pattern as the better one. The trap stays as written:
+snapshot before touching the second core, and leave a gap.
+
+### Applied, and a correction to the health checks
+
+The real `SERVERS-PROTECT` (docs/08 §2.2, 13 ACEs) went on HQ-CORE1
+first, verified, snapshotted, then HQ-CORE2 as a separate step.
+
+**A correction worth recording**, because it would have produced a false
+alarm: `ping 172.16.0.134` is *not* a valid health check from a user PC.
+Rule 3 permits only **UDP 53, 123 and 514** to SRV-NET, and ICMP is
+permitted only from the management subnet (rule 5). A user ping to .134
+therefore falls through to `deny ip any any` **by design**. The valid
+health checks from a user PC are:
+
+| Check | Exercises |
+|---|---|
+| `http://app.bank.internal` | DNS (rule 3) + HTTP (rule 1) |
+| `nslookup www.bank.internal` | DNS (rule 3) |
+| `ipconfig /renew` | DHCP relay (rule 4) |
+
+All three pass. Ping-based server checks belong to **HQ-ADMIN** (A4) only.
+
+### A1-A3 results
+
+| Test | Expected | Actual |
+|---|---|---|
+| A1 HQ | ping fails, browse works | ping 0/3, page loads ✅ |
+| A1 Douala | ping fails, browse works | ping 0/3, page loads ✅ |
+| A2 ping the database | fails | 0/3 ✅ |
+| A2 browse the database | fails | no answer ✅ (caveat below) |
+| A3 SRV-APP → database | succeeds | 3/3 ✅ |
+
+HQ-CORE1 counters after the run:
+
+```
+permit tcp 172.16.0.0/25 ... eq www     (5 match(es))   HQ browsing
+permit tcp 172.16.1.0/26 ... eq www     (3 match(es))   Douala browsing
+permit udp 172.16.0.0/22 ... eq domain  (2 match(es))   DNS
+permit udp 172.16.0.0/22 ... eq 123    (39 match(es))   NTP
+deny ip any any                        (20 match(es))   the blocked pings
+```
+
+Each rule carries its own traffic — no single rule is quietly covering for
+another. The **39 NTP matches** also show the bank's clocks kept
+synchronising straight through the new filter, so last layer's work was not
+broken by this one.
+
+**The Douala deny came back from 172.16.2.2**, HQ-CORE1's routed link to
+HQ-R1, confirming branch traffic really does reach the core and get
+filtered there rather than failing somewhere upstream.
+
+**⚠ Honest caveat on A2's browse half.** SRV-DB runs no HTTP service at all
+(docs/07 §5), so that browse would fail with or without the ACL. The ACL
+blocks it first, but as *evidence* the test proves less than it looks. The
+**ping** half is the meaningful one.
+
+### "Protection survives a failover" — the test that matters
+
+With the ACL on one core only, the protection is a coin flip: HQ traffic is
+filtered only while **that** core is HSRP active. To prove CORE2's copy
+actually works it has to be forced into the path, so the H6 method was used.
+
+1. `shutdown` HQ-CORE1 `Gi0/1` → tracking drops CORE1 to **95**
+2. HQ-CORE2 preempts and becomes **Active** for Vlan10/20/99 at 100
+3. A1 re-run from HQ-PC01
+
+| Observation | Meaning |
+|---|---|
+| `Destination host unreachable` from **172.16.0.3** | **HQ-CORE2** did the filtering, not CORE1 |
+| `http://app.bank.internal/helloworld.html` loaded | permitted traffic still passes |
+| CORE2 `deny ip any any` **(3 match(es))** | exactly the three blocked pings |
+| CORE2 `permit tcp ... eq www` (5 match(es)) | the browse |
+
+Then `no shutdown` on CORE1 Gi0/1; CORE1 preempted back to **105** and is
+Active again on all three groups.
+
+**This is the test that makes the pair meaningful.** A security control
+applied to only one half of a redundant pair is not a control — the first
+failover removes it silently, and nothing alerts. Both cores now carry it,
+and that has been demonstrated rather than assumed.
+
+Saved to startup-config on both cores; snapshot `pkt/phase-09-acl-cores.pkt`.
