@@ -85,6 +85,19 @@ to bite, kept at the top so they are easy to find during a build.
   protect a packet before the SA exists, so that packet triggers the IKE
   negotiation and is dropped (`!.!!!`, and `#send errors 1` at the far
   end). Expected behaviour — do not debug it.
+- **The Simulation event list's Type column does NOT tell you whether a
+  packet is encrypted.** PT labelled the *same* encrypted Tunnel1 hello as
+  `OSPF` / `224.0.0.5` at one moment and `IPsec` / `203.0.113.2` at
+  another. Only the **per-layer decision log** is trustworthy: look for
+  `ESP encrypts the received packet` on the way out and `ESP finds a
+  matching SPI` on the way in. (Found 2026-12-01 — it had led us to write
+  a weak V3 proof.)
+- **Check which file PT actually has open before trusting anything.**
+  `pt_project_metadata` reports `saved_filename`. We spent a session
+  debugging "the VPN has disappeared" when PT had simply loaded an older
+  snapshot. Corroborating signs: the console sits in **user mode** with
+  "console primed", and `show version` reports a tiny uptime with
+  `System returned to ROM by power-on`.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -1826,3 +1839,154 @@ lines, DLA-R1 153 lines, both containing `crypto map BANK-MAP` on G0/0.
 Snapshot `pkt/phase-07-ipsec-canary.pkt`.
 
 **Stopping before the other three tunnels.**
+
+
+## 2026-12-01 — "the VPN is gone": wrong file, and a correction to our V3 proof
+
+### What was reported
+
+A capture at ISP-A of a packet from 203.0.113.10 to 203.0.113.2 — the
+canary tunnel — showed `PRO 0x2f` with a readable GRE section and a
+readable inner IP header. Plain GRE on the wire, not ESP. A capture at
+DLA-R1 from 203.0.113.2 showed readable GRE too.
+
+That observation was **correct**, and stopping the rollout was the right
+call.
+
+### What was actually wrong: Packet Tracer had the wrong file open
+
+```
+pt_project_metadata -> saved_filename:
+  .../pkt/phase-07-pre-ipsec.pkt
+```
+
+That is the rollback snapshot taken **before** blocks 1-4 were configured.
+The IPsec canary was never in it.
+
+Diagnosis, in order:
+
+| Evidence | What it showed |
+|---|---|
+| Console state | both routers in **user mode**, "console primed" |
+| `show version` | uptime 4m40s, `System returned to ROM by power-on` |
+| `show crypto map` | **empty** on both routers |
+| `show crypto isakmp sa` | no SA on either |
+| HQ-R1 `running \| include crypto` | policy 10 + transform set only |
+| DLA-R1 `running \| include crypto` | **nothing at all** |
+
+**The asymmetry was the fingerprint.** HQ-R1 keeping the policy and
+transform set while DLA-R1 had nothing is exactly the pre-IPsec state:
+HQ-R1 had those two left over from the earlier licence test, and DLA-R1
+had never been touched. No other explanation produces that pattern.
+
+`show startup-config` on HQ-R1 clinched it — 1936 bytes, with the policy
+and transform set but **no** `crypto isakmp key`, **no** `crypto map
+BANK-MAP`, and no binding on G0/0. Running and startup matched exactly, so
+nothing had been rejected during replay.
+
+### The three suspects, each ruled out
+
+- **"Crypto lost after a save/reload."** No. The save was real and
+  verified (140 and 153 lines in NVRAM). This NVRAM simply belongs to a
+  different file.
+- **"SAs expired and were not renegotiated."** No. An expired SA leaves
+  the crypto map in place and renegotiates on the next interesting packet.
+  Here the whole map was absent from the configuration.
+- **"PT showing the inner layers of an ESP packet."** No. The reading was
+  literal and correct; it really was plain GRE in that file.
+
+A fourth suspect we also cleared, because it would have been the serious
+one: a **licence replay failure**, where `license boot module ...
+securityk9` is parsed from startup but only takes effect after a reboot,
+so every `crypto` line in the same startup-config gets rejected. That
+would have made the whole VPN layer fragile. It is not what happened, and
+the cold-load test below proves it cannot happen here.
+
+### Cold-load durability test — a result we did not have before
+
+With `pkt/phase-07-ipsec-canary.pkt` opened fresh, at **27 seconds**
+uptime on both routers:
+
+```
+HQ-R1#  show crypto map
+        Interfaces using crypto map BANK-MAP:
+                GigabitEthernet0/0
+DLA-R1# show crypto map
+        Interfaces using crypto map BANK-MAP:
+                GigabitEthernet0/0
+```
+
+All five crypto lines present in the running-config on both routers. **The
+crypto configuration survives a Packet Tracer file reopen**, including the
+interface binding. Last night's canary was never cold-tested; now it has
+been.
+
+### Re-verification from zero
+
+| Check | Result |
+|---|---|
+| Crypto map bound to G0/0 | both routers ✅ |
+| V1 `show crypto isakmp sa` | HQ-R1 `QM_IDLE / ACTIVE` ✅ |
+| V2 counters, DLA-R1 | encaps **42 → 49**, decaps **47 → 54** ✅ |
+| SPIs | `0x3BACE1FB` / `0x60DD8DAC` — **new**, renegotiated after boot ✅ |
+| Both tunnel adjacencies | FULL ✅ |
+| DLA-R1 → 172.16.0.130 | 5/5 ✅ |
+| DLA-R1 → 172.16.1.129 | 5/5 ✅ |
+| HQ-R1 crypto map entries | only entry 10 — nothing for 203.0.113.14 ✅ |
+
+**No `clear ip ospf process` was needed.** Immediately after the cold load
+DLA-R1 had FULL adjacencies but `% Subnet not in table` for 172.16.0.128,
+which looks exactly like the SPF quirk. It was not — HQ-R1's own routes
+were only 8 seconds old at that point, so the network was still
+converging. After a `pt_fast_forward`, the route appeared via both tunnels
+on its own. **Waiting was the right move; clearing would have hidden the
+fact that it recovers unaided.**
+
+### ⚠ Correction: our V3 proof was built on an unsound reading
+
+The V3 write-up argued from the Simulation event list's **Type** column —
+`IPsec` meaning encrypted, `OSPF` meaning plaintext. **That inference does
+not hold.**
+
+On the cold load, frame 116 is an OSPF hello on **Tunnel1** whose own
+decision log says `ESP encrypts the received packet`. It is encrypted.
+The identical packet appears at ISP-A (frame 117, same sim_time) labelled
+**`OSPF` / `224.0.0.5`** — the very labelling we had treated as proof of
+plaintext. A later Tunnel1 packet (frame 172) *was* labelled `IPsec`.
+
+So PT labels the same kind of packet inconsistently, and the Type column
+cannot decide the question. The conclusion was right but the reasoning was
+weak, and a weak proof of a security property is worth correcting.
+
+**The replacement proof compares Tunnel1 and Tunnel2 on the same router,
+out of the same interface, in the same second:**
+
+```
+Frame 116 (Tunnel1):  ... The traffic is interesting traffic and needs to
+                          be encrypted and encapsulated in IPSec PDUs.
+                          ESP encrypts the received packet.
+                          An IPSEC (ESP/AH) message is sending out of G0/0.
+
+Frame 137 (Tunnel2):  ... The packet received on Tunnel2 needs to be
+                          encapsulated in GRE.
+                          [no ESP line anywhere]
+                          GigabitEthernet0/0 sends out the frame.
+```
+
+Every variable is held constant except whether the crypto ACL matched.
+Full text in `screenshots/v3-esp-vs-gre-evidence.md`.
+
+### A trap this leaves for anyone capturing later
+
+On the DLA-R1 ↔ ISP-A link, **plaintext GRE legitimately exists**: it is
+Tunnel2 traffic to HQ-R2 (`203.0.113.10 → 203.0.113.6`), deliberately not
+encrypted yet. A capture there will show a mixture. Tell them apart by the
+**outer destination**: `→ 203.0.113.2` is the encrypted canary tunnel,
+`→ 203.0.113.6` is not. This disappears once the rollout is finished.
+
+### Minor: a stale ISAKMP entry on DLA-R1
+
+DLA-R1 showed `QM_IDLE ... ACTIVE (deleted)` while HQ-R1 showed a clean
+`ACTIVE`, and phase 2 was demonstrably healthy on both (counters climbing,
+ESP SAs ACTIVE with fresh SPIs). Recorded as a cosmetic PT oddity; the
+phase 2 evidence is what matters and it is unambiguous.

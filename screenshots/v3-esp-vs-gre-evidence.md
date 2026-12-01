@@ -18,7 +18,38 @@ No artificial ping was needed: the tunnels generate their own evidence.
 
 ---
 
+> ## ⚠ CORRECTION (2026-12-01) — read this before the table below
+>
+> The table below reads the Simulation event list's **Type** and
+> **Destination** columns and treats `IPsec` as "encrypted" and `OSPF` as
+> "plaintext". **That inference is not sound, and the table is kept only
+> as a record of what was originally written.**
+>
+> Re-running the capture on a cold load of the canary file showed PT
+> labelling an **encrypted** packet as `OSPF` with destination
+> `224.0.0.5`:
+>
+> - Frame 116 at DLA-R1 is an OSPF hello on **Tunnel1**. Its decision log
+>   says `ESP encrypts the received packet`. It is encrypted.
+> - The very same packet appears at ISP-A (frame 117, identical sim_time)
+>   labelled **`OSPF` / `224.0.0.5`** — exactly the labelling we had
+>   claimed meant "plaintext".
+> - A later Tunnel1 packet (frame 172) *was* labelled `IPsec` /
+>   `203.0.113.2`.
+>
+> So PT labels the same kind of packet inconsistently, and the Type column
+> **cannot** be used to decide whether traffic is encrypted.
+>
+> **The only trustworthy evidence is the per-layer decision log**, which
+> states in words whether ESP was applied. The corrected proof is in the
+> section "The sound proof" at the end of this file. The conclusion did
+> not change — the Douala tunnel really is encrypted — but the original
+> reasoning was weak and the corrected one is not.
+
+---
+
 ## The one-line comparison, as the event list itself labels it
+### (kept for the record — see the correction above)
 
 | Link | Frame | Source shown | Destination shown | **Type** |
 |---|---|---|---|---|
@@ -141,3 +172,101 @@ event list states for us: this one is typed `OSPF` with destination
    (see the note at the top). The text above is that window's content.
 3. Frame numbers are indices in this particular simulation run and will
    differ if the capture is repeated.
+
+
+---
+
+# The sound proof (2026-12-01, cold load of phase-07-ipsec-canary.pkt)
+
+This replaces the Type-column reasoning above. It compares **Tunnel1 and
+Tunnel2 on the same router, leaving the same physical interface**, which
+removes every variable except the crypto ACL.
+
+DLA-R1 has two tunnels, both sourced from GigabitEthernet0/0:
+
+- **Tunnel1 → 203.0.113.2 (HQ-R1)** — matched by `VPN-TO-HQ-R1`, so it
+  should be encrypted.
+- **Tunnel2 → 203.0.113.6 (HQ-R2)** — *not* matched, so it should stay in
+  the clear.
+
+## Tunnel1 outbound (frame 116) — ESP applied
+
+```
+The device multicasts out an OSPF Hello packet on Tunnel1.
+The device encapsulates the data into an IP packet.
+The packet received on Tunnel1 needs to be encapsulated in GRE.
+The packet received is encapsulated in GRE.
+The device encapsulates the data into an IP packet.
+The traffic is interesting traffic and needs to be encrypted
+    and encapsulated in IPSec PDUs.
+The packet is getting encrypted and encapsulated in IPSec PDUs.
+ESP encrypts the received packet.
+The device encapsulates the data into an IP packet.
+An IPSEC (ESP/AH) message is sending out of GigabitEthernet0/0.
+GigabitEthernet0/0 sends out the frame.
+```
+
+## Tunnel2 outbound (frame 137) — no ESP anywhere
+
+```
+The device multicasts out an OSPF Hello packet on Tunnel2.
+The device encapsulates the data into an IP packet.
+The packet received on Tunnel2 needs to be encapsulated in GRE.
+The packet received is encapsulated in GRE.
+The device encapsulates the data into an IP packet.
+The next-hop IP address is in the adjacency table...
+GigabitEthernet0/0 sends out the frame.
+```
+
+**Same router. Same interface. Same second. One has `ESP encrypts the
+received packet` and the other does not.** The only difference between
+them is whether the crypto ACL matched. That is the cleanest possible
+demonstration that the ACL is doing exactly its job, and it is far better
+evidence than the ISP-A/ISP-B comparison we started with.
+
+## The return direction confirms it from the other side
+
+Inbound from HQ-R1 over Tunnel1 (frame 150) — decrypted, then unwrapped:
+
+```
+ESP receives a ESP PDU which requires to be authenticated and decrypted.
+ESP finds a matching SPI for the encrypted packet and decrypts it.
+The GRE header of the packet is removed and sent to port Tunnel1.
+The device receives an OSPF packet.
+```
+
+Inbound from HQ-R2 over Tunnel2 (frame 162) — no decryption step at all:
+
+```
+The GRE header of the packet is removed and sent to port Tunnel2.
+The device receives an OSPF packet.
+```
+
+`finds a matching SPI` is the security association selecting the right key.
+Tunnel2 has no SA and needs none.
+
+## Supporting counters
+
+`show crypto ipsec sa` on DLA-R1, read twice with pings in between:
+
+| | first | second |
+|---|---|---|
+| `#pkts encaps` | 42 | **49** |
+| `#pkts decaps` | 47 | **54** |
+
+Both climbing. The SPIs (`0x3BACE1FB` in, `0x60DD8DAC` out) are **new** —
+they were renegotiated after the cold boot, not carried over from the
+previous session.
+
+## A trap this leaves behind
+
+On the DLA-R1 ↔ ISP-A link, **plaintext GRE legitimately exists**: it is
+Tunnel2 traffic to HQ-R2 (`203.0.113.10 → 203.0.113.6`), which we have
+deliberately not encrypted yet. Anyone capturing on that link will see a
+mixture, and it is easy to grab a Tunnel2 frame and conclude the VPN is
+broken.
+
+**How to tell them apart:** check the outer destination.
+`→ 203.0.113.2` is the encrypted canary tunnel; `→ 203.0.113.6` is the
+not-yet-encrypted Tunnel2. And whatever the Type column says, open the
+decision log and look for `ESP encrypts`.
