@@ -147,6 +147,18 @@ to bite, kept at the top so they are easy to find during a build.
 - **There is no MCP setter for a Server-PT's NTP service.** DHCP, DNS,
   HTTP, TFTP, FTP, SYSLOG and EMAIL have one; NTP must be switched on in
   the GUI.
+- **IOS logs no `%SPANTREE` state transitions by default**, so STP
+  convergence cannot be timed from syslog. `%HSRP-6-STATECHANGE` and
+  `%OSPF-5-ADJCHG` are logged and can. (Confirmed 2026-12-01 during F2.)
+- **A 3560 has no power button in Packet Tracer.** To simulate a switch
+  failure, shut all its ports instead — but record that this is gentler
+  than a power loss: the device keeps running, keeps its configuration
+  and keeps its clock.
+- **Check what your test target is cabled to before measuring a failover.**
+  F2 pinged SRV-APP, which is single-homed to HQ-CORE1, so shutting
+  HQ-CORE1's ports unplugged the server itself and the "outage" was just
+  the length of the induced fault. Pick a target reachable independently
+  of the device being failed.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2374,3 +2386,87 @@ alive), so detection is entirely OSPF's dead timer. And the second,
 independent consequence happened exactly as predicted — the same shutdown
 dropped HQ-R1's DMZ HSRP priority to 95 and moved group 30 to HQ-R2 in
 under 3 s. **One link failure, two failovers, at very different speeds.**
+
+### F2 — run by hand in the PT GUI, and it did not test what F2 intended
+
+**Method actually used.** The 3560 has no power button in Packet Tracer, so
+instead of a power failure every port on HQ-CORE1 was shut from its CLI
+(`interface range Fa0/1 - 24, Gi0/1 - 2` / `shutdown`). Recorded honestly:
+this is a **gentler test than a power failure**, because the switch stayed
+running, kept its configuration and kept its clock. A real power loss would
+also have cost the time it takes to boot and re-learn.
+
+**Timeline from HQ-CORE2's log** (NTP-synchronised, so these correlate):
+
+| Time | Event | Δ |
+|---|---|---|
+| 15:36:38.36 | Fa0/23 and Fa0/24 down (both inter-core links) | 0 |
+| 15:36:45.36 | HSRP **Vlan99** Standby → **Active** | **+7.0 s** |
+| 15:36:46.36 | HSRP **Vlan10** Standby → **Active** | **+8.0 s** |
+| 15:36:46.36 | HSRP **Vlan20** Standby → **Active** | **+8.0 s** |
+| 15:37:16.37 | OSPF Nbr 172.16.2.243 on Vlan99 FULL→DOWN, *Dead timer expired* | +38.0 s |
+| 15:37:17.37 | Fa0/23, Fa0/24 back up (restore) | — |
+| 15:37:57.37 | HSRP Vlan99/10/20 Speak → Standby; OSPF .243 LOADING→FULL | +40 s |
+
+**The gateway failover took 8 seconds**, not the 30-50 s the test predicted.
+That is HSRP's own timers (3 s hello, 10 s hold) doing their job, and it is
+*independent of spanning tree*. The 30-50 s figure in the test plan was
+about STP forward delay on the access switches' blocked uplinks — but those
+uplinks never had to move, because HQ-ACC1/2/3 each keep a second uplink to
+HQ-CORE2 that was already in the topology.
+
+### ⚠ F2's premise was wrong: SRV-APP is single-homed to HQ-CORE1
+
+The ping used was HQ-PC01 → **172.16.0.132 (SRV-APP)**, and the topology is
+`HQ-CORE1:Fa0/10 <-> SRV-APP:Fa0`. Shutting every port on HQ-CORE1
+**disconnected SRV-APP itself**.
+
+So the outage measured was not "how long until the gateway fails over" but
+"how long SRV-APP was unplugged" — essentially the whole window from
+15:36:38 to 15:37:17, about **39 s**, which is the duration of the induced
+fault rather than any convergence time.
+
+**This is a real design finding, not just a test artefact.** HSRP and the
+dual uplinks protect the *default gateway* and the *path*; they do nothing
+for a server with a single cable into a single switch. Losing HQ-CORE1
+takes SRV-APP and SRV-DB with it (both on HQ-CORE1), while SRV-NET survives
+on HQ-CORE2.
+
+Options for the report: dual-home the servers with EtherChannel to both
+cores, or at least split SRV-APP and SRV-DB across the two cores so one
+core failure cannot remove the application and its database together.
+Logged as an open item; it belongs in docs/02 as an amendment to D-04.
+
+**A valid F2 would** ping something reachable independently of HQ-CORE1 —
+for example HQ-PC01 → 172.16.0.134 (SRV-NET, on HQ-CORE2) — which isolates
+the gateway failover from the server's own attachment.
+
+### `%SPANTREE` messages: none were logged
+
+Checked as asked. HQ-CORE2's buffer contains `%LINK`, `%LINEPROTO`,
+`%HSRP-6-STATECHANGE` and `%OSPF-5-ADJCHG` for the event, and **no
+`%SPANTREE` entries at all**. IOS does not log listening/learning/forwarding
+transitions by default, so STP convergence leaves no timestamped trace.
+`spanning-tree logging` would be needed. Consequence: **STP timing cannot be
+measured from the logs** — only HSRP and OSPF can.
+
+### Recovery verified
+
+| Check | Result |
+|---|---|
+| HQ-CORE1 HSRP | **Active** on Vlan10, Vlan20, Vlan99 (priority 105, preempt) ✅ |
+| HQ-CORE1 STP | **root** for VLANs 10/20/99/999 (4106/4116/4195/5095) ✅ |
+| HQ-CORE2 root port | Fa0/23 again ✅ |
+| HQ-ACC1 Gi0/1 / Gi0/2 | `Root FWD` / **`Altn BLK`** ✅ |
+| HQ-CORE1 NTP | still `synchronized, stratum 2`, offset −2 ms ✅ |
+
+HQ-CORE1 was never reloaded (ports shut, not powered off), so its
+configuration and clock were never lost — consistent with the gentler
+method recorded above.
+
+### H4c follow-up: pass
+
+With the forwarding inter-core link `Fa0/23` shut on HQ-CORE2,
+SRV-APP → SRV-NET answered **8/10** (the two losses are STP settling and
+ARP immediately after the link went down). VLAN 20 survived across Fa0/24,
+which is what the test asks. No duration measured, as agreed.
