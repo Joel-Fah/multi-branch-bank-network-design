@@ -116,10 +116,28 @@ the outage measured was the length of the fault, not the convergence time.
 Re-run as **F2b** against a server on the *other* core, it gave a real
 figure. This also exposed a genuine design weakness (see §5).
 
-**A security control on one half of a pair is not a control.** With
-SERVERS-PROTECT on HQ-CORE1 only, the protection lasted exactly as long as
-CORE1 stayed active — the first failover would have removed it silently.
-We forced the failover and re-ran the test to prove CORE2's copy works too.
+**Two controls that were present but incomplete — both found by
+auditing, not by testing.** This is the pattern we would most want a
+marker to notice, because in each case every individual test passed.
+
+*First:* with SERVERS-PROTECT on HQ-CORE1 only, the protection lasted
+exactly as long as CORE1 stayed active — the first failover would have
+removed it silently, and nothing would have alerted. We forced the
+failover and re-ran the test to prove CORE2's copy works too.
+
+*Second:* at the very end, a consistency audit of the saved configurations
+found that `line vty 5 15` on all four routers had **no
+`access-class MGMT-ONLY`**. It had been applied to `vty 0 4` on the
+routers but to both ranges on the switches, and the later hardening added
+`transport input ssh` and `login local` to both ranges — so lines 5–15
+*looked* configured. VTY lines are allocated **lowest-free-first**, so
+anyone who opened five sessions to occupy 0–4 would have landed on line 5
+with no source restriction at all. Our own A5 test passed throughout,
+because it only ever used line 0.
+
+The lesson we would draw: **testing proves a control works where you
+tested it; only reading the configuration proves it is complete.** Both
+gaps were invisible to a passing test.
 
 ---
 
