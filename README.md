@@ -108,6 +108,14 @@ two devices were reloaded in quick succession. Each branch keeps a second
 tunnel to the other HQ router throughout, so reloading one HQ router never
 isolates a branch.
 
+**If a tunnel is still down after reloading the branch router, reload the
+HQ router at the other end of that tunnel.** The stuck end is not always
+the one that looks wrong. In our case reloading the branch router fixed
+its tunnel to one HQ router and cleared that router's stale association as
+a side effect, but the *other* HQ router kept a session marked `(deleted)`
+— with the same connection id straight through the branch reload — and
+only let go when it was reloaded itself.
+
 One subtlety worth knowing: a stuck tunnel can look healthy from one end.
 We have seen an HQ router report ACTIVE associations with climbing
 counters toward a branch router that had no association at all. **Check

@@ -1122,7 +1122,10 @@ one. It recurred on a cold start, not a rekey: a branch router failed phase 1
 to both peers while an HQ router held a **one-sided** association to it —
 ACTIVE, counters climbing, at one end of a tunnel whose other end had
 nothing. A different router each time, so it is not tied to one device,
-and a reload cleared it both times. *Lesson: a
+and a reload cleared it — but not always the obvious router: the branch
+reload cleared one HQ router's stale association as a side effect, while
+the other's `(deleted)` session survived it with the same connection id
+and went only when that router was itself reloaded. *Lesson: a
 security association is state, not configuration, and state can be wrong
 while the configuration is right. We had been checking phase 1 as our
 health check; climbing `encaps`/`decaps` counters at **both** ends are the
