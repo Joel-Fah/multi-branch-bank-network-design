@@ -488,13 +488,26 @@ catalogue, the 2911 accepts these HWIC/WIC options:
 
 | Module | Gives | Notes |
 |---|---|---|
-| **HWIC-1GE-SFP** + **GLC-T** SFP | `GigabitEthernet0/0/0`, routed | **preferred** — a proper routed port; needs the copper SFP fitted as well |
+| ~~**HWIC-1GE-SFP** + **GLC-T** SFP~~ | `GigabitEthernet0/0/0`, routed | ~~preferred~~ — **DOES NOT WORK IN PT.** No `GLC-T` exists in the module catalogue, so the SFP cage stays empty, the port never comes up and `pt_add_link` refuses the cable outright. See docs/03 (2026-12-01) |
 | WIC-1ENET | `Ethernet0/0/0`, routed | simplest (one module) but 10 Mbps, so the link to a 100 Mbps PC port may not come up |
 | HWIC-4ESW | `FastEthernet0/1/0–3`, switchports | works, but the address then has to go on an SVI on the router, which is more to explain |
 
-Plan: **HWIC-1GE-SFP with a GLC-T**, in slot `0/0`, giving routed
-`GigabitEthernet0/0/0` at 198.51.100.1/24. Cable to INTERNET-PC is a
-**crossover** — router and PC are alike (docs/05 §1).
+~~Plan: HWIC-1GE-SFP with a GLC-T~~ — **superseded by the build.**
+
+**As built: `HWIC-4ESW` in slot `0/0`.** It gives four *switchports*
+`Fa0/0/0–3`, so the address cannot sit on the port itself and goes on an
+SVI instead:
+
+```
+interface Vlan1
+ ip address 198.51.100.1 255.255.255.0
+ no shutdown
+```
+
+The cable to INTERNET-PC is therefore **straight-through**, not crossover:
+`Fa0/0/0` is a switch port, and switch-to-PC is an unlike pair (docs/05
+§1). The module choice changes the cable rule — worth noticing, because
+the original plan said crossover for exactly the same link.
 
 To confirm at build time: `pt_add_module` returns `false` instead of failing
 if the slot does not exist, so the return value must be checked.
@@ -788,9 +801,27 @@ switch, and because PT's support should be tested before relying on it.
 | Idle timeout | 5 minutes, console and VTY |
 | Shared accounts | not used — named accounts only |
 
-> Again: **lab passwords only.** Real device credentials would be long,
-> unique per device and held in a password manager, with central AAA (D-17)
-> doing the real work.
+> Again: **lab passwords only.** The password used in the build is
+> `BankAdmin2026`, for `enable secret` and the `admin` account on all
+> twelve devices.
+>
+> **This is only acceptable because it is a lab.** A real device password
+> must never appear in documentation, in a repository, or in a commit
+> history — once it is in git it is in every clone and in every copy of
+> the history, and deleting it later does not remove it from the earlier
+> commits. Real credentials would be long, unique per device, held in a
+> password manager, and rotated, with central AAA (D-17) doing the real
+> work. The same reasoning as the pre-shared key in section 7.7.
+>
+> **Amendment from the build:** PT's switches reject
+> `crypto key generate rsa modulus 2048` as a single line — only the
+> interactive form works, answering the "How many bits in the modulus
+> [512]:" prompt. 2048 bits was accepted on all twelve devices and
+> generated quickly, so the 1024-bit fallback was not needed.
+>
+> **`exec-timeout` was deliberately NOT applied to `line con 0`**, only to
+> the VTY lines. The console is how the MCP bridge drives every device;
+> an idle timeout there would log the session out mid-build.
 
 ---
 

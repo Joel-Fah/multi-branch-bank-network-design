@@ -196,6 +196,20 @@ to bite, kept at the top so they are easy to find during a build.
   `deny <subnet> <internal>` does NOT catch them, but the implicit deny
   at the end will. The symptom (two routers both Active) looks nothing
   like an ACL problem.
+- **The bridge CAN answer `Password:` and `[yes/no]` prompts** — pass the
+  answer as the next item in the `commands` list. This is how `enable`
+  works after `enable secret`, and how an `ssh -l user host` login is
+  driven from a PC with `inputs`. (The securityk9 EULA remains the one
+  prompt that could not be answered this way.)
+- **PT rejects `crypto key generate rsa modulus 2048` as one line.** Use
+  the interactive form and answer the modulus prompt with the next
+  command. `ip domain-name` must be set first — the key is named
+  `hostname.domain`.
+- **A multi-line `banner motd` costs a full timeout per line**, because
+  the console returns no prompt while in text-entry mode. Use a
+  single-line banner: `banner motd #TEXT#`.
+- **Never put `exec-timeout` on `line con 0`** — the console is how the
+  bridge drives every device, and an idle logout would cut it off.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2941,3 +2955,124 @@ subnet.
 
 Applied to the twelve we administer. HQ-DMZ-SW has no IP (D-13) so has no
 VTY to protect; ISP-A and ISP-B are not ours.
+
+## 2026-12-01 — Layer 10: hardening and SSH
+
+### The canary answered the real question first
+
+The worry was not the commands but the **prompts**: `enable secret` makes
+`enable` ask for a password interactively, exactly like the securityk9
+licence EULA that the bridge could not answer. If the bridge could not
+answer this one, every remaining device would have been unreachable.
+
+`pt_cli`'s documentation holds the answer: *"`[yes/no]` and `Password:`
+questions are NOT answered automatically: put the answer as the next
+command."* Tested on HQ-ACC1 immediately after setting the secret:
+
+```
+HQ-ACC1>enable              [WAITING FOR ANSWER]
+Password: ********          [ok]
+HQ-ACC1#show privilege      Current privilege level is 15
+```
+
+**The bridge can answer password prompts.** That single test unblocked the
+whole layer, and it is the same mechanism that later made the SSH login
+test possible.
+
+### ⚠ PT switches reject `crypto key generate rsa modulus 2048`
+
+```
+HQ-ACC1(config)#crypto key generate rsa modulus 2048
+                                     ^
+% Invalid input detected at '^' marker.
+```
+
+Only the **interactive** form exists in PT. Answering the prompt works:
+
+```
+crypto key generate rsa
+2048
+→ The name for the keys will be: HQ-ACC1.bank.internal
+→ % Generating 2048 bit RSA keys, keys will be non-exportable...[OK]
+```
+
+2048 bits was accepted on all twelve and generated in seconds, so the
+1024-bit fallback was not needed. Note the key name is
+`hostname.domain-name` — which is why `ip domain-name` must come first.
+
+### ⚠ A multi-line banner costs 90 s per line through the bridge
+
+Entering `banner motd #` puts the console into text-entry mode, where it
+returns **no prompt** until the delimiter. The bridge waits the full
+timeout on every line:
+
+```
+banner motd #                                    [TIMEOUT]
+  WARNING: Authorised access only...             [TIMEOUT]
+  Disconnect immediately...                      [TIMEOUT]
+#                                                [ok]
+```
+
+The banner was still set correctly, but it cost 270 s. For the other
+eleven devices a **single-line banner** was used —
+`banner motd #WARNING: ... authorised user.#` — which is one command, self
+terminating, and completed instantly. All 21 lines came back `ok` with no
+timeouts.
+
+### Applied to the twelve
+
+`enable secret`, named `admin` account at privilege 15,
+`service password-encryption`, `ip domain-name bank.internal`, 2048-bit
+RSA key, `ip ssh version 2`, legal banner, and on **every** VTY range that
+exists (`0 4` **and** `5 15` on routers as well as switches):
+`transport input ssh`, `login local`, `exec-timeout 5 0`, plus the
+`access-class MGMT-ONLY in` from the previous layer.
+
+**`exec-timeout` was deliberately left off `line con 0`.** The console is
+how the bridge drives every device; an idle timeout there would log the
+session out mid-build.
+
+### A5 and A6 — the contrast is the evidence
+
+| From | Command | Result |
+|---|---|---|
+| HQ-ADMIN (172.16.0.151) | `ssh -l admin 172.16.0.148` | **banner shown, password accepted, privilege 15** |
+| HQ-PC01 (user VLAN) | `ssh -l admin 172.16.0.148` | `% Connection refused by remote host` |
+| HQ-ADMIN | `telnet 172.16.0.146` | `Open`, then closed — **no banner, no prompt** |
+| HQ-ADMIN | `ssh -l admin 172.16.0.146` | banner, prompt, shell |
+
+Two things worth drawing out for the report:
+
+**A5.** HQ-PC01 never sees a password prompt at all, while HQ-ADMIN does.
+That is `access-class MGMT-ONLY` acting **before authentication** — the
+refusal happens at the transport, so a stolen password is useless from the
+wrong subnet. That is what defence in depth means concretely.
+
+**A6.** Telnet and SSH to the *same device* behave differently: telnet is
+accepted at TCP level then dropped with no banner, SSH completes. The
+telnet result on its own is ambiguous (it looked identical before
+hardening, when no VTY password was set); it is only the **pair** that
+proves `transport input ssh` is doing the work.
+
+### Final regression — one test per requirement
+
+| # | Requirement | Test | Result |
+|---|---|---|---|
+| 1 | Secure inter-site communication | DLA-PC01 browses `app.bank.internal` | page loads ✅ |
+| 2 | Automatic IP allocation | HQ-PC02 `ipconfig /renew` | 172.16.0.8 /25, gw 172.16.0.1 ✅ |
+| 3 | Access to central services from outside | INTERNET-PC → `http://203.0.113.2` | loads ✅ |
+| 4 | Secure remote connectivity | SSH HQ-ADMIN → HQ-ACC3 | banner + shell ✅ |
+| | | SSH HQ-PC01 → HQ-ACC3 | **refused** ✅ |
+| 5 | HQ redundancy | shut HQ-CORE1 Gi0/1 | CORE2 Active on Vlan10/20/99, **HQ-PC01 still browsing** ✅ |
+| | | restore | CORE1 preempts back to 105 on all three ✅ |
+
+Every requirement in docs/00 is now demonstrated end to end on the built
+network.
+
+### Not done: A8 and A9
+
+Port security (A8) and VLAN 998 PARKING (A9) were agreed as
+time-permitting and were **not reached**. They are designed in docs/08
+§8.2 and remain the first thing to build if time allows. A8 in particular
+needs a second MAC presented to a secured port, which means moving a cable
+in the GUI — not something the bridge can do cleanly.
