@@ -1118,9 +1118,14 @@ during a demonstration. Doing so taught us something else — Packet Tracer
 does **not** negotiate the lifetime down to the lower of the two ends. The
 same association reported 86,350 s at the HQ end and 3,576 s at the branch
 end, so every router at both ends of a tunnel had to be reloaded, not just
-one. *Lesson: a security association is state, not configuration, and
-state can be wrong while the configuration is right. We had been checking
-phase 1 as our health check; climbing `encaps`/`decaps` counters are the
+one. It recurred on a cold start, not a rekey: a branch router failed phase 1
+to both peers while an HQ router held a **one-sided** association to it —
+ACTIVE, counters climbing, at one end of a tunnel whose other end had
+nothing. A different router each time, so it is not tied to one device,
+and a reload cleared it both times. *Lesson: a
+security association is state, not configuration, and state can be wrong
+while the configuration is right. We had been checking phase 1 as our
+health check; climbing `encaps`/`decaps` counters at **both** ends are the
 real evidence that a tunnel works.* **What saved us:** nothing actually
 stopped. Both branches kept reaching HQ through their second tunnels for
 the whole period — the third time in this project that the redundancy

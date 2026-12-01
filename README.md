@@ -76,6 +76,43 @@ allowance, is in [`docs/01-addressing-plan.md`](docs/01-addressing-plan.md).
    in [SECURITY.md](SECURITY.md) — please read that file before reusing
    anything from this repository.
 
+## Before you demo
+
+Packet Tracer rebuilds the encrypted tunnels from scratch every time the
+file is opened, and occasionally one router does not finish. It costs two
+minutes to check, and it is much better to find it now than in front of an
+audience.
+
+**Wait about three minutes after opening the file**, then on each of the
+four crypto routers — **HQ-R1, HQ-R2, DLA-R1, BAF-R1** — run:
+
+```
+show crypto isakmp sa      → expect QM_IDLE for both peers
+show ip ospf neighbor      → expect FULL on Tunnel1 and Tunnel2
+```
+
+If a router shows **`MM_NO_STATE`**, **`MM_KEY_EXCH`**, an entry marked
+**`(deleted)`**, or is simply missing a tunnel neighbour, that router's
+crypto state is stuck. There is no `clear crypto` command in Packet
+Tracer, so the fix is to reload it:
+
+```
+enable                                  ! password: BankAdmin2026
+copy running-config startup-config
+reload
+```
+
+**One router at a time**, waiting for each to come back and its tunnels to
+reach FULL before touching the next — Packet Tracer has crashed on us when
+two devices were reloaded in quick succession. Each branch keeps a second
+tunnel to the other HQ router throughout, so reloading one HQ router never
+isolates a branch.
+
+One subtlety worth knowing: a stuck tunnel can look healthy from one end.
+We have seen an HQ router report ACTIVE associations with climbing
+counters toward a branch router that had no association at all. **Check
+both ends** before concluding a tunnel is fine.
+
 ## Test evidence
 
 Every test has its expected result written down *before* it was run, and the

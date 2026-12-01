@@ -337,3 +337,15 @@ and that the permits are being matched. It does **not** prove that the
 blocked cases are blocked — we did not attempt, for example, mail from the
 DMZ, because SRV-WEB has no mail client. The containment argument there
 rests on DMZ-IN (test A7) rather than on a direct email test.
+
+**Bafoussam is not covered by a client test (confirmed 2026-12-01).** The
+rules `172.16.1.128 0.0.0.31 host 172.16.0.135 eq smtp` and `eq pop3`
+exist in **both** cores' copies of SERVERS-PROTECT, so a Bafoussam client
+would be permitted exactly as Douala's is. But no mail account is
+configured on BAF-PC01, so those two rules have never carried traffic and
+their counters stay at zero. We checked rather than assumed: a send
+attempted from BAF-PC01 returned an empty account and the Bafoussam SMTP
+counter did not move, which is the evidence that nothing left the PC. S5
+is therefore a **Douala ↔ HQ** test, deliberately, and we do not claim it
+as proof for Bafoussam. What is proved for Bafoussam is the rule's
+*presence and placement* (read from both cores), not its exercise.
