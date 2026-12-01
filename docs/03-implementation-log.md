@@ -221,15 +221,69 @@ to bite, kept at the top so they are easy to find during a build.
   has a working channel and traffic does **not** trigger a rebuild.
 - **Packet Tracer has no `clear crypto` command of any form** — not
   `sa`, `isakmp`, `ipsec sa` or `session`. The caret falls on `crypto`
-  itself. Recovery needs the crypto map re-applied to the interface, and
-  that drops every tunnel on that router momentarily.
+  itself.
+- **The only recovery that worked for a stuck phase 2 was a reload.**
+  `copy running-config startup-config` then `reload` on the affected
+  router. Both phases renegotiate from nothing during boot: fresh SPIs,
+  `Status: ACTIVE` inbound and outbound, counters climbing, and every
+  OSPF adjacency back without further intervention. Re-applying the
+  crypto map to the outside interface is the less disruptive fix in
+  theory, but a reload is what we actually used and it was clean.
+  Verified 2026-12-01 on HQ-R1: SPIs `0x2A208E29` and `0xCBFBBF36`,
+  three FULL adjacencies, NTP re-synced to SRV-NET by itself, and DMZ
+  HSRP group 30 preempted back to Active on its own.
+- **The same expiry hit both HQ routers and only one of them stuck.**
+  Identical configuration, identical peer count, same lifetime, same
+  moment. HQ-R2 renegotiated normally; HQ-R1 did not. No difference
+  found. Do not assume "two peers" or any other property is the
+  trigger — the lifetime expiry is what we can establish, the
+  asymmetry is not.
+- **Mitigation for demonstrations:** raise the phase-2 lifetime with
+  `crypto ipsec security-association lifetime seconds 86400` so a rekey
+  cannot fall due mid-session. This is a lab compromise, not good
+  practice — shorter lifetimes limit how much traffic one key protects.
+- **The SA lifetime is NOT negotiated to the lower of the two ends in
+  PT — each end counts down its own, and only a reload refreshes it.**
+  After setting 86400 on all four routers and saving, we reloaded only
+  the two HQ routers. The *same* security association then reported two
+  different lifetimes at its two ends: SPI `0x64F3B68B` read
+  **86350 s** on HQ-R2 and **3576 s** on DLA-R1. The branch routers had
+  86400 in both running-config and startup-config, yet their crypto
+  engines kept using the old 3600 for SAs. Consequence: a router you did
+  not reload will still try to rekey at ~3600 s, which is the event that
+  fails. **Every router at both ends of a tunnel must be reloaded**, not
+  just one end. Verify per-tunnel with `show crypto ipsec sa` on *both*
+  peers — checking one end is not enough. (Found 2026-12-01.)
+- **`show crypto ipsec security-association lifetime` does not exist in
+  PT**, though the matching config command is accepted. The caret lands
+  on `security-association`. Read the value back from
+  `show running-config | include crypto ipsec`, and the effective value
+  from the `remaining key lifetime` field of `show crypto ipsec sa`.
+- **A reloaded router's console drops to user mode, and queued commands
+  are then eaten as password attempts.** Sending
+  `["enable","configure terminal", ...]` to a router sitting at
+  `Router>` with an enable password produced `% Bad secrets` and silently
+  discarded the rest. Send `["enable","<password>"]` as its own call,
+  confirm the `#` prompt, then send the configuration.
+- **Classic PVST+ in PT transitions an alternate port to forwarding far
+  faster than its own timers.** `show spanning-tree` reports
+  `protocol ieee` with `Forward Delay 15 sec`, so losing a root port
+  should cost ~30 s (listening + learning). Measured in F2b: the whole
+  outage, STP transition *and* HSRP failover together, was ~7 s. Do not
+  quote a PT convergence time as what classic PVST+ would achieve on
+  real hardware. (Found 2026-12-01.)
+- **`show crypto isakmp sa` is not a tunnel health check.** It reports
+  phase 1 only, and will read `ACTIVE` while phase 2 is empty and no
+  traffic is passing. Use `show crypto ipsec sa` and look for climbing
+  `#pkts encaps`/`#pkts decaps`.
 - **Bouncing a tunnel interface does not clear a stale phase-1 SA.**
   `shutdown`/`no shutdown` on the Tunnel restarts GRE but leaves IPsec
   exactly as it was.
 - **PT rejects the `| include` pipe on some show commands.** It works on
-  `show running-config`, but **`show vtp status | include ...` and
-  `show startup-config | include ...` both fail** with "% Invalid input
-  detected". Run those two unfiltered. (Found 2026-11-30.)
+  `show running-config`, but **`show vtp status | include ...`,
+  `show startup-config | include ...` and `show crypto ipsec sa |
+  include ...` all fail** with "% Invalid input detected". Run those
+  unfiltered. (Found 2026-11-30; crypto case 2026-12-01.)
 - **PT's startup-config display splits the allowed-VLAN list onto separate
   lines.** A trunk configured as `switchport trunk allowed vlan 10,99,999`
   shows up in the startup-config as three lines — `10`, `99`, `999`. The

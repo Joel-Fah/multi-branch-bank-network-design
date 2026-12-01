@@ -122,7 +122,7 @@ thirteen techniques explained one at a time, four walkthroughs of what
 actually happens when two machines talk to each other, the evidence for
 each requirement, and an honest account of what went wrong.
 
-A Word version (A4, 46 pages, figures embedded) is produced from the
+A Word version (A4, 42 pages, figures embedded) is produced from the
 Markdown with `docs/report/build-docx.py`, which needs only Python and
 LibreOffice:
 

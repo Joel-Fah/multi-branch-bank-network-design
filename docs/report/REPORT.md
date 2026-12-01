@@ -520,10 +520,21 @@ quietly dropped.
 
 ![Final topology](../../screenshots/01-topology-final.png)
 
-**Figure 1 — the finished network.** The amber markers are ports that
-Spanning Tree has blocked: the access switches' second uplinks and one of
-the two inter-core links. They are not faults; they are the loop
-prevention described in section 12.5.
+**Figure 1 — the finished network.** The amber markers are the most
+important thing in this picture, and they are easy to mistake for faults.
+They are ports that Spanning Tree has deliberately **blocked**: each
+access switch's second uplink — the one going to HQ-CORE2 — and one of the
+two links between the cores. Every one of them is a cable that is plugged
+in, powered, and carrying nothing.
+
+That is the point. Each access switch has two paths up into the core, and
+if both forwarded at once the network would have a loop. Spanning Tree
+picks one, keeps the other idle, and watches it. The amber ports are
+therefore not wasted cable — they are **the spare paths**, held ready. When
+the active path fails they turn green and start forwarding, which is
+exactly what we observed in test H5 and measured in F2b (section 14.5).
+A reader looking at this diagram should see redundancy standing by, not
+something switched off.
 
 ### The shape of the network
 
@@ -1094,14 +1105,11 @@ then `OSPF HELLO`** — the simulator could see straight through to the
 hello as the frame arrived. In Figure 5 the same box stops at the IP
 header. There is nothing to report above it, because above it is ESP.
 
-Two honest notes about this figure. Step 7 names Tunnel2 and step 8 then
-says Tunnel1; only one packet is being traced and its source address can
-only belong to Tunnel2, so that is a labelling slip in the simulator
-rather than a second tunnel. And this capture is the *receiving* half. The
-sending half is its mirror, and the sender's log states it just as
-plainly: `The traffic is interesting traffic and needs to be encrypted`,
-then `ESP encrypts the received packet`, then `An IPSEC (ESP/AH) message
-is sending out of GigabitEthernet0/0`.
+One note about this figure: it is the *receiving* half. The sending half
+is its mirror, and the sender's log states it just as plainly: `The
+traffic is interesting traffic and needs to be encrypted`, then `ESP
+encrypts the received packet`, then `An IPSEC (ESP/AH) message is sending
+out of GigabitEthernet0/0`.
 
 ### 12.10 NAT and port forwarding
 
@@ -1593,6 +1601,25 @@ measurable answers.
 every gateway with HSRP; every access switch cabled to both cores; two
 links between the cores; and two tunnels from each branch.
 
+**Redundancy here is two cooperating layers, not one.** It is worth
+separating them before looking at the measurement, because they solve
+different problems and work at different speeds.
+
+*A spare path, provided by Spanning Tree.* Every access switch is cabled
+to both cores, but only one uplink forwards — the other is held blocked,
+and those are the amber ports in Figure 1. If the forwarding uplink dies,
+the blocked one has to take over. This is about **reaching the core at
+all**.
+
+*A spare gateway, provided by HSRP.* The two cores share one virtual
+address, and PCs point at it. If the core that currently owns the address
+dies, the other claims it. This is about **having something to send to**
+once you get there.
+
+Neither is sufficient alone. A spare path to a core with no gateway is
+useless, and a spare gateway you cannot reach is equally useless. The
+failover below needed both.
+
 **Demonstration 1 — gateway failover (tests F2 and F2b).** We shut every
 port on HQ-CORE1 while a continuous ping ran from HQ-ADMIN to a server on
 the *other* core, and counted lost replies.
@@ -1612,6 +1639,38 @@ than the one-second send interval, so a lost-reply count is a **lower
 bound**, not a stopwatch. The two agree within a second, which is what
 makes the pair convincing. The same +7.0 s appeared in an earlier run on a
 different day.
+
+**What had to happen in those seven seconds — and why the number is
+suspiciously good.** We first explained this figure by saying the access
+switches' blocked uplinks never had to move, so only HSRP's timers
+mattered. **That explanation was wrong**, and the switch's own log says
+so. HQ-ADMIN reaches the network through HQ-ACC1, whose **root port** for
+VLAN 99 is `Gi0/1`, the uplink to HQ-CORE1 — the very switch being failed.
+Its other uplink, `Gi0/2` to HQ-CORE2, sits as the **alternate port in
+Blocking**. HQ-ACC1 logged `GigabitEthernet0/1, changed state to down` at
+`18:05:16`, the exact instant the test began, and `changed state to up`
+again at `18:06:40` when the switch was restored. The root port did not
+survive the test. The alternate had to take over, and test H5 observed
+precisely that transition.
+
+So both layers acted: `Gi0/2` became the forwarding root port, and
+HQ-CORE2 took the virtual address. The honest problem is the timing. We
+run **classic PVST+** (`show spanning-tree` reports `protocol ieee`, with
+`Forward Delay 15 sec`), under which a port moving to forwarding should
+spend 15 seconds listening and 15 learning — about **30 seconds**, not
+seven. Packet Tracer moved it far faster than its own advertised timers
+predict.
+
+We therefore report the ~7 s as **observed**, and decline to present it as
+what our design would achieve on real equipment. On real classic-PVST+
+switches this failover should cost **30 seconds or more**, dominated by
+spanning-tree forward delay rather than by HSRP. The protocol that
+genuinely converges in a few seconds is **Rapid PVST+**, which proposes
+and agrees a transition instead of waiting out timers — and which is
+exactly the thing that would not converge in our Packet Tracer build
+(section 16), forcing us back to the classic version. The uncomfortable
+summary is that the simulator gave us the number Rapid PVST+ would have
+earned, using a protocol that should not have produced it.
 
 **Restoring the switch cost nothing at all** — no lost replies, only two
 slower ones. Failing over costs seven seconds; failing back costs nothing,
@@ -1824,10 +1883,28 @@ mistake in our design.
 triggers a fresh negotiation. It did not here, because both routers still
 believed their phase-1 channel was usable. On real equipment one command,
 `clear crypto sa`, resets it — Packet Tracer has no `clear crypto` command
-of any kind. Restarting the tunnel interfaces did not help either, because
-that leaves the stale phase-1 association untouched. The fix is to
-re-apply the crypto map to the outside interface, which briefly drops
-every tunnel on that router.
+of any kind, in any form we could find. Restarting the tunnel interfaces
+did not help either, because that leaves the stale phase-1 association
+untouched.
+
+**What actually fixed it.** Reloading the affected router. Saving the
+configuration and restarting it forces both phases to be negotiated from
+nothing, and the tunnels came back on their own during boot: two fresh
+security associations with new keys, counters climbing immediately, and
+all three routing adjacencies back without any further intervention. It is
+a blunt fix and on production equipment it would be the wrong one — a
+reload to clear one stale key would take every service on that router down
+with it. In a simulator with no `clear` command available it was the only
+lever left.
+
+**What we still cannot explain.** Both HQ routers have exactly the same
+configuration and exactly the same number of peers, and the same lifetime
+expired on both at the same time. One rebuilt itself and one did not. We
+looked for a difference and did not find one, so we record the trigger
+(the phase-2 lifetime running out) and the fix (a reload) as things we
+established, and the asymmetry as something we observed but cannot
+account for. It would be easy to invent a tidier explanation here; it
+would not be an honest one.
 
 **Lesson.** A security association is state, not configuration, and state
 can be wrong while the configuration is right. We had been checking

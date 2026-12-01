@@ -10,7 +10,7 @@ CM = 567.0  # twips per cm
 pgSz  = '<w:pgSz w:w="11906" w:h="16838"/>'
 pgMar = ('<w:pgMar w:left="%d" w:right="%d" w:gutter="0" w:header="567" '
          'w:top="%d" w:footer="567" w:bottom="%d"/>'
-         % (2.0*CM, 2.0*CM, 2.2*CM, 2.0*CM))
+         % (2.0*CM, 2.0*CM, 2.0*CM, 2.0*CM))
 
 zin = zipfile.ZipFile(path)
 zout = zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED)

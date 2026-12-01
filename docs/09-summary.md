@@ -67,6 +67,18 @@ methods that agree — 6 lost replies on a continuous ping, and
 the precise one; a lost-reply count is a lower bound, because a timed-out
 ping line can last longer than the send interval.
 
+We quote that figure as **observed, not as what the design would deliver
+on real hardware**. Two things had to happen in those seven seconds: the
+access switch's alternate uplink had to start forwarding (its root port
+went down with HQ-CORE1 — its log records `Gi0/1 down` at the exact
+instant the test began), and HQ-CORE2 had to take the virtual gateway.
+Under classic PVST+, which is what we run, the first of those should cost
+about 30 seconds of listening and learning. Packet Tracer did it far
+faster than its own timers advertise. On real classic-PVST+ switches this
+failover should take 30 seconds or more; the protocol that genuinely
+converges in seconds is Rapid PVST+, which is the one that would not
+converge in our build.
+
 **Tunnel failover: ~30–35 seconds.** Much slower, and for a reason worth
 understanding: a GRE tunnel does not notice that its far end has gone,
 because the static default route still provides a path to the tunnel

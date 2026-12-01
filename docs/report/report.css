@@ -1,24 +1,28 @@
 body { font-family: "Liberation Serif","Times New Roman",serif;
-       font-size: 11.5pt; line-height: 1.35; color: #000000; }
-h1 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 19pt;
-     margin-top: 18pt; margin-bottom: 8pt; page-break-after: avoid; }
-h2 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 15pt;
-     margin-top: 16pt; margin-bottom: 6pt; page-break-after: avoid;
-     border-bottom: 1px solid #999999; padding-bottom: 3pt; }
-h3 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 12.5pt;
-     margin-top: 12pt; margin-bottom: 4pt; page-break-after: avoid; }
-p  { margin-top: 0pt; margin-bottom: 7pt; text-align: justify; }
+       font-size: 11pt; line-height: 1.15; color: #000000; }
+h1 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 16pt;
+     margin-top: 12pt; margin-bottom: 5pt; page-break-after: avoid; }
+h2 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 13pt;
+     margin-top: 11pt; margin-bottom: 4pt; page-break-after: avoid;
+     border-bottom: 1px solid #999999; padding-bottom: 2pt; }
+h3 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 11.5pt;
+     margin-top: 9pt; margin-bottom: 3pt; page-break-after: avoid; }
+p  { margin-top: 0pt; margin-bottom: 6pt; text-align: justify;
+     line-height: 1.15; }
 p.code { font-family: "Liberation Mono","Courier New",monospace;
-         font-size: 8.5pt; background-color: #f4f4f4;
-         border: 1px solid #cccccc; padding: 5pt;
-         margin-top: 4pt; margin-bottom: 8pt;
+         font-size: 8.5pt; line-height: 1.0; background-color: #f4f4f4;
+         border: 1px solid #cccccc; padding: 4pt;
+         margin-top: 3pt; margin-bottom: 6pt;
          text-align: left; page-break-inside: avoid; }
-code { font-family: "Liberation Mono","Courier New",monospace; font-size: 9.5pt; }
-table { border-collapse: collapse; margin-top: 5pt; margin-bottom: 9pt;
+code { font-family: "Liberation Mono","Courier New",monospace; font-size: 9pt; }
+table { border-collapse: collapse; margin-top: 4pt; margin-bottom: 7pt;
         width: 100%; font-size: 10pt; page-break-inside: avoid; }
-th { background-color: #e8e8e8; border: 1px solid #888888; padding: 3pt 5pt;
-     text-align: left; font-family: "Liberation Sans",Arial,sans-serif; }
-td { border: 1px solid #888888; padding: 3pt 5pt; vertical-align: top; }
-p.figure { margin-top: 8pt; margin-bottom: 2pt; text-align: center; }
+th { background-color: #e8e8e8; border: 1px solid #888888; padding: 2pt 4pt;
+     text-align: left; line-height: 1.0;
+     font-family: "Liberation Sans",Arial,sans-serif; }
+td { border: 1px solid #888888; padding: 2pt 4pt; vertical-align: top;
+     line-height: 1.0; }
+p.figure { margin-top: 6pt; margin-bottom: 2pt; text-align: center; }
 hr { border: none; border-top: 1px solid #bbbbbb; }
-blockquote { margin-left: 14pt; padding-left: 10pt; border-left: 3px solid #bbbbbb; }
+blockquote { margin-left: 12pt; padding-left: 8pt; border-left: 3px solid #bbbbbb; }
+li { margin-bottom: 2pt; line-height: 1.15; }
