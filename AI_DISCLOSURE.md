@@ -9,9 +9,10 @@ because a course project that hides its tools teaches nobody anything.
 The requirements analysis, the subnetting, the design decisions and the
 judgement about what counted as evidence are mine. Claude (Anthropic) was
 used as a tutor while I worked through them, and Claude Code drove the build
-in Packet Tracer through a Packet Tracer automation server. No configuration
-was applied to any device until I had read the commands, understood what
-each block did, and said so.
+in Packet Tracer through the
+[MCP-Packet-Tracer](https://github.com/Mats2208/MCP-Packet-Tracer) server.
+No configuration was applied to any device until I had read the commands,
+understood what each block did, and said so.
 
 ## What I did myself
 
@@ -60,6 +61,24 @@ Worth recording, because it shaped the build:
   ran the failover tests myself.
 - **The simulator crashed twice**, both times on the second multilayer switch
   touched in quick succession, which forced a save-before-touching habit.
+
+## Credit where it is due
+
+The automation side of this project was only possible because of
+**[MCP-Packet-Tracer](https://github.com/Mats2208/MCP-Packet-Tracer)**, an
+open-source MCP server by [Mats2208](https://github.com/Mats2208). It
+bridges an AI agent to Packet Tracer's built-in scripting engine, so
+commands can be typed into devices and `show` output read back without a
+human clicking through the GUI twelve times for every layer.
+
+Most of the "traps" recorded in the build log are Packet Tracer's own
+quirks rather than the server's — commands IOS rejects in the simulator,
+interactive prompts with nothing to answer them, a spanning-tree mode that
+would not converge. Where the server itself had a rough edge I wrote that
+down too, in the same place and the same tone, because a tool that is
+honestly described is more useful than one that is praised.
+
+Thank you to its author for publishing it.
 
 ## Why I think this is honest use
 

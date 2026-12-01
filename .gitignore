@@ -55,6 +55,7 @@ docs/report/*.docx
 docs/report/*.pdf
 docs/report/*.odt
 docs/report/*.html
+docs/report/img/
 
 # --- Agent / tooling state ---
 .claude/

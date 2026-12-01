@@ -1,0 +1,24 @@
+body { font-family: "Liberation Serif","Times New Roman",serif;
+       font-size: 11.5pt; line-height: 1.35; color: #000000; }
+h1 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 19pt;
+     margin-top: 18pt; margin-bottom: 8pt; page-break-after: avoid; }
+h2 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 15pt;
+     margin-top: 16pt; margin-bottom: 6pt; page-break-after: avoid;
+     border-bottom: 1px solid #999999; padding-bottom: 3pt; }
+h3 { font-family: "Liberation Sans",Arial,sans-serif; font-size: 12.5pt;
+     margin-top: 12pt; margin-bottom: 4pt; page-break-after: avoid; }
+p  { margin-top: 0pt; margin-bottom: 7pt; text-align: justify; }
+p.code { font-family: "Liberation Mono","Courier New",monospace;
+         font-size: 8.5pt; background-color: #f4f4f4;
+         border: 1px solid #cccccc; padding: 5pt;
+         margin-top: 4pt; margin-bottom: 8pt;
+         text-align: left; page-break-inside: avoid; }
+code { font-family: "Liberation Mono","Courier New",monospace; font-size: 9.5pt; }
+table { border-collapse: collapse; margin-top: 5pt; margin-bottom: 9pt;
+        width: 100%; font-size: 10pt; page-break-inside: avoid; }
+th { background-color: #e8e8e8; border: 1px solid #888888; padding: 3pt 5pt;
+     text-align: left; font-family: "Liberation Sans",Arial,sans-serif; }
+td { border: 1px solid #888888; padding: 3pt 5pt; vertical-align: top; }
+p.figure { margin-top: 8pt; margin-bottom: 2pt; text-align: center; }
+hr { border: none; border-top: 1px solid #bbbbbb; }
+blockquote { margin-left: 14pt; padding-left: 10pt; border-left: 3px solid #bbbbbb; }

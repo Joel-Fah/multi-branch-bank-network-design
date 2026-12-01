@@ -112,18 +112,42 @@ Recorded honestly rather than designed around:
   converge — is kept in the "Traps to watch for" section of
   [`docs/03-implementation-log.md`](docs/03-implementation-log.md).
 
-> **The report is still being finalised.** `docs/report/REPORT.md` is
-> complete in text; a few figures are still being retaken, and the Word
-> export has not been generated yet.
+## The report
+
+The full write-up is [`docs/report/REPORT.md`](docs/report/REPORT.md) —
+about 15,700 words and 14 figures, in two parts. Part I is the subnetting
+work: how we read the brief, why `172.16.0.0/22`, and every calculation
+step. Part II continues into the network that was built from that plan —
+thirteen techniques explained one at a time, four walkthroughs of what
+actually happens when two machines talk to each other, the evidence for
+each requirement, and an honest account of what went wrong.
+
+A Word version (A4, 46 pages, figures embedded) is produced from the
+Markdown with `docs/report/build-docx.py`, which needs only Python and
+LibreOffice:
+
+```
+python3 docs/report/build-docx.py
+soffice --headless --infilter="HTML (StarWriter)" \
+        --convert-to 'docx:MS Word 2007 XML' --outdir docs/report/ \
+        docs/report/REPORT.html
+python3 docs/report/patch-docx.py docs/report/REPORT.docx   # force A4
+```
+
+The generated `.docx` and `.html` are not committed, since they are rebuilt
+from the Markdown in one command.
 
 ## How this was built
 
 The design decisions and the subnetting were worked through by me, with
 Claude (Anthropic) acting as a tutor, and the build in Packet Tracer was
-driven by Claude Code through a Packet Tracer MCP server. Every
-configuration was reviewed and approved by me before it was applied. The
-full account, including what had to be done by hand and the limitations
-found in that toolchain, is in [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
+driven by Claude Code through **[MCP-Packet-Tracer](https://github.com/Mats2208/MCP-Packet-Tracer)**
+by [Mats2208](https://github.com/Mats2208) — an MCP server that lets an
+agent drive Packet Tracer's own scripting engine. Without it this project
+would have been a lot of typing. Every configuration was reviewed and
+approved by me before it was applied. The full account, including what had
+to be done by hand and the limitations found in that toolchain, is in
+[AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
 ## Author
 

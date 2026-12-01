@@ -1,6 +1,6 @@
 # Multi-Branch Bank Network: Design and Implementation Report
 
-**Course:** Network Design and Implementation
+**Course:** Network Design and Implementation  
 **Tool:** Cisco Packet Tracer 9.0.1
 
 ---
@@ -1061,22 +1061,47 @@ dst             src             state     conn-id status
 `QM_IDLE` means phase 1 finished and is idle, ready to build data keys —
 the healthy state, not a stuck one.
 
-[SCREENSHOT: 09-ipsec-esp-encrypts-dla-r1 - the same tunnel traffic after IPsec: ESP only, inner headers unreadable]
+![IPsec decryption at DLA-R1](../../screenshots/09-ipsec-esp-decrypts-dla-r1.png)
 
-The decision log inside Packet Tracer states the encapsulation in words.
-Outbound at DLA-R1, for a real user packet:
+**Figure 5 — the same tunnel, after IPsec.** This is deliberately the pair
+to Figures 3 and 4. Same two routers, same direction (HQ-R2 203.0.113.6 →
+DLA-R1 203.0.113.10), same kind of packet — an OSPF hello for 224.0.0.5 —
+and the same tunnel, Tunnel2. The only thing that changed between the two
+captures is that IPsec is now applied.
+
+The decision log is where the difference shows:
 
 ```
-The packet received on Tunnel1 needs to be encapsulated in GRE.
-The traffic is interesting traffic and needs to be encrypted ...
-ESP encrypts the received packet.
-An IPSEC (ESP/AH) message is sending out of GigabitEthernet0/0.
+3. ESP receives a ESP PDU which requires to be authenticated and decrypted.
+4. ESP finds a matching SPI for the encrypted packet and decrypts it.
+...
+7. The GRE header of the packet is removed and sent to port Tunnel2.
+...
+11. The device receives an OSPF packet.
+12. The OSPF packet is a Hello packet.
 ```
 
-and inbound at the far end, the reverse: `ESP finds a matching SPI for the
-encrypted packet and decrypts it`, then `The GRE header of the packet is
-removed`. Compare that with Figures 3 and 4, where no ESP step exists at
-all.
+Steps 3 and 4 do not exist in Figures 3 and 4. There the packet arrived
+and was simply unwrapped; here the router has to **decrypt it before it
+can see anything at all**, which is only possible because the far end
+encrypted it. The order is worth following: decrypt first (3–4), *then*
+remove the GRE header (7), *then* find an OSPF hello inside (11–12). That
+is the GRE-inside-IPsec stack being peeled in reverse.
+
+There is a quieter clue in the layer panel too. In Figure 3 the Layer 3
+box reads `IP Header Src. IP: 203.0.113.6, Dest. IP: 203.0.113.10` **and
+then `OSPF HELLO`** — the simulator could see straight through to the
+hello as the frame arrived. In Figure 5 the same box stops at the IP
+header. There is nothing to report above it, because above it is ESP.
+
+Two honest notes about this figure. Step 7 names Tunnel2 and step 8 then
+says Tunnel1; only one packet is being traced and its source address can
+only belong to Tunnel2, so that is a labelling slip in the simulator
+rather than a second tunnel. And this capture is the *receiving* half. The
+sending half is its mirror, and the sender's log states it just as
+plainly: `The traffic is interesting traffic and needs to be encrypted`,
+then `ESP encrypts the received packet`, then `An IPSEC (ESP/AH) message
+is sending out of GigabitEthernet0/0`.
 
 ### 12.10 NAT and port forwarding
 
@@ -1128,7 +1153,16 @@ icmp 203.0.113.2:25    172.16.0.11:25     198.51.100.10:25    <- PAT, a staff PC
 tcp  203.0.113.2:80    172.16.0.180:80    198.51.100.10:1025  <- a live visit to the website
 ```
 
-[SCREENSHOT: 11-internet-pc-website - INTERNET-PC loading http://203.0.113.2, the bank's public site]
+![INTERNET-PC loading the bank's public site](../../screenshots/11-internet-pc-website.png)
+
+**Figure 6 — the public side of the static translation.** INTERNET-PC sits
+outside the bank entirely, on the simulated internet, and asks for
+`http://203.0.113.2`. It has no route to 172.16.0.180 and no way to learn
+one; the only reason a page comes back is the static translation on HQ-R1
+rewriting the destination to SRV-WEB. The page itself is Packet Tracer's
+default web page, which is the simulator's stand-in for a real site — what
+matters here is that the request crossed from a public address into the
+DMZ and the reply found its way back.
 
 ### 12.11 Access control lists
 
@@ -1180,7 +1214,24 @@ HQ-CORE1# show access-lists SERVERS-PROTECT
  deny ip any any
 ```
 
-[SCREENSHOT: 10-acl-ping-blocked-douala - a Douala PC pinging SRV-APP is refused, while the browser loads the same server]
+![Douala PC refused when pinging SRV-APP](../../screenshots/10-acl-ping-blocked-douala.png)
+
+**Figure 7 — the same PC, the same server, a different service.** DLA-PC01
+(172.16.1.7/26, gateway 172.16.1.1 — a branch address from the local
+router pool) pings SRV-APP at 172.16.0.132 and gets four refusals and 100%
+loss. Put this next to Figure 10, where the *same PC* loads the
+application from the *same server*: the ACL permits TCP port 80 from
+Douala and nothing else, so the browser works and ping does not. That is
+the rule being selective rather than the link being broken.
+
+**The address in the refusal is the interesting part.** The replies come
+from **172.16.2.6** — HQ-CORE2's routed link, not HQ-CORE1's. So on this
+run the traffic reached HQ through the standby core, and it was
+**HQ-CORE2's copy of SERVERS-PROTECT** that dropped it. That is the fix
+from section 16 working: when the ACL existed on one core only, a failover
+would have removed the protection silently. Here the second copy is doing
+the filtering in its own right, and the proof is simply which router
+bothered to answer.
 
 Tests A1–A3 and A7 are in section 15.
 
@@ -1217,12 +1268,29 @@ connection is refused before any password is requested.
 
 **Evidence.** The contrast is the proof:
 
-[SCREENSHOT: 12-ssh-admin-success - SSH from HQ-ADMIN: banner shown, logged in at privilege 15]
+![SSH from HQ-ADMIN succeeds](../../screenshots/12-ssh-admin-success.png)
 
-[SCREENSHOT: 13-ssh-user-refused - SSH from an ordinary user PC: connection refused, no password prompt]
+**Figure 8 — from the management subnet.** HQ-ADMIN is 172.16.0.151 with
+gateway 172.16.0.145, both inside the management block. `ssh -l admin
+172.16.0.148` reaches HQ-ACC1: a `Password:` prompt appears, then the
+warning banner, then the `HQ-ACC1#` prompt. `show privilege` returns
+**level 15**, so the named account carries full rights without anyone
+having typed a second `enable` password.
+
+![SSH from a user PC is refused](../../screenshots/13-ssh-user-refused.png)
+
+**Figure 9 — the identical command from a user PC.** HQ-PC01 is in VLAN
+10. The command is character-for-character the same, and the answer is
+`% Connection refused by remote host`.
 
 HQ-ADMIN gets a password prompt; the user PC never does. That difference
-is `access-class` acting before authentication.
+is `access-class` acting **before** authentication — the switch decides
+from the source address alone, so a stolen password would buy nothing from
+the wrong subnet. Note also what Figure 9 shows just above the refusal:
+the same PC had resolved `www.bank.internal` a moment earlier. It has
+working DNS and working routing. It is not cut off from the network; it is
+cut off from *managing* the network, which is exactly the line we wanted
+to draw.
 
 ### 12.13 NTP and Syslog
 
@@ -1359,7 +1427,15 @@ This is the full journey. DLA-PC01 has just been switched on.
 
 *Techniques: DHCP, DNS, router-on-a-stick, OSPF, GRE, IPsec, ACLs.*
 
-[SCREENSHOT: 08-douala-browser-app - DLA-PC01's browser showing the banking application page]
+![DLA-PC01 browsing the banking application](../../screenshots/08-douala-browser-app.png)
+
+**Figure 10 — every step above, in one window.** DLA-PC01 asked for
+`http://app.bank.internal` by name and the page came back. For that to
+happen, all eleven steps had to work: DHCP gave the PC its address, DNS at
+HQ resolved the name to 172.16.0.132, OSPF provided the route, GRE carried
+the packet, IPsec encrypted it, the ISP forwarded it blind, HQ decrypted
+it and the ACL let TCP port 80 through. A page that loads is not much to
+look at, but nothing less than the whole chain produces it.
 
 ### (d) An email from Douala to HQ
 
@@ -1384,6 +1460,24 @@ That is why one pair of rules, to one host, covers the whole bank's email,
 and why the counters in test S5 show Douala's rule incrementing on one
 core and HQ's on the other.
 
+![An email sent from Douala and collected at HQ](../../screenshots/14-email-douala-to-hq.png)
+
+**Figure 11 — both halves of the journey, side by side.** On the left,
+DLA-PC01 sends to `hq.user@bank.internal`. Its status line shows the DNS
+step first — *"Resolving name: mail.bank.internal by querying to DNS
+Server: 172.16.0.134"*, answered with 172.16.0.135 — and then *"Send
+Success."* On the right, HQ-PC01 runs the same name lookup and then
+*"Receive Mail Success."*, and the message appears in its inbox: from
+`dla.user@bank.internal`, subject *Test from Douala Branch*.
+
+This is the figure that shows the shape described above. The left window
+is an SMTP conversation with the server; the right window is a POP3
+conversation with the same server, made later and from a different site.
+The two PCs never exchange a packet. The received timestamp —
+`Tue Dec 1 2026 18:12:05` — is also quiet evidence that the NTP work in
+section 12.13 took: the clock is a real synchronised time, not the 1993
+default the devices boot with.
+
 ## 14. Meeting the requirements
 
 ### 14.1 Secure communication between sites
@@ -1393,9 +1487,10 @@ with AES-256 encryption, SHA authentication and Diffie-Hellman group 5.
 GRE carries our private addresses and our routing protocol; IPsec makes
 the result unreadable.
 
-**Demonstration.** The honest comparison is Figures 3 and 4 against the
-post-IPsec capture. Before: outer IP, GRE header, inner IP and the OSPF
-hello, all readable. After: ESP, and nothing else legible.
+**Demonstration.** The honest comparison is Figures 3 and 4 against
+Figure 5 — the same tunnel, before and after. Before: outer IP, GRE
+header, inner IP and the OSPF hello, all readable. After: the router
+cannot reach the hello until ESP has decrypted the packet for it.
 
 **Measured failover (test V4).** Shutting HQ-R1's internet link, twice:
 
@@ -1451,9 +1546,28 @@ pools at the branches so a WAN failure cannot stop addressing.
 planned range with the correct mask, and HQ PCs received **172.16.0.1** as
 their gateway — the virtual address, which is the part that matters.
 
-[SCREENSHOT: 06-dhcp-ipconfig-hq-pc01 - ipconfig on HQ-PC01 showing the DHCP-assigned address, mask, gateway 172.16.0.1 and DNS]
+![ipconfig /all on HQ-PC01](../../screenshots/06-dhcp-ipconfig-hq-pc01.png)
 
-[SCREENSHOT: 07-dns-nslookup - nslookup resolving a bank.internal name to its private address]
+**Figure 12 — four numbers, none of them typed in.** HQ-PC01 received
+172.16.0.11 with mask 255.255.255.128, which is the `/25` from our plan;
+DHCP server and DNS server both 172.16.0.134, which is SRV-NET; and
+default gateway **172.16.0.1**. That last one is the point of the figure.
+172.16.0.1 is not the address of either core switch — it is the HSRP
+virtual address. The PC has been handed a gateway that survives a switch
+failing, and it will never know which core is actually answering for it.
+The request also crossed a router to get here, via `ip helper-address`,
+since the server is in VLAN 20 and the PC is in VLAN 10.
+
+![nslookup resolving www.bank.internal](../../screenshots/07-dns-nslookup.png)
+
+**Figure 13 — the private answer.** `nslookup www.bank.internal` asks
+172.16.0.134 and gets back **172.16.0.180**, SRV-WEB's address in the DMZ.
+An internal client is told the private address and reaches the web server
+directly through the core. Figure 6 showed the same server being reached
+from outside as 203.0.113.2. One name, two answers depending on who is
+asking — that is the split-horizon arrangement in section 12.4, and it is
+what lets internal users avoid bouncing out to the edge router and back
+just to read their own website.
 
 ### 14.4 Secure remote connectivity
 
@@ -1485,7 +1599,7 @@ the *other* core, and counted lost replies.
 
 ![Continuous ping during the core failure](../../screenshots/05-f2b-hq-admin-continuous-ping-core1-failure.png)
 
-**Figure 5 — six replies lost, then steady.** Two independent measurements
+**Figure 14 — six replies lost, then steady.** Two independent measurements
 agree:
 
 | Method | Result |
