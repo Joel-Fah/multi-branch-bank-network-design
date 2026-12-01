@@ -270,3 +270,96 @@ broken.
 `→ 203.0.113.2` is the encrypted canary tunnel; `→ 203.0.113.6` is the
 not-yet-encrypted Tunnel2. And whatever the Type column says, open the
 decision log and look for `ESP encrypts`.
+
+---
+
+# After the full rollout (2026-12-01) — all four tunnels encrypted
+
+The Tunnel1-vs-Tunnel2 comparison above no longer works as a control,
+because **both** tunnels are now encrypted. That is the point of the
+rollout, so the proof changes shape: instead of comparing two tunnels at
+one moment, we compare **one tunnel before and after**.
+
+## DLA-R1, inbound from HQ-R2 on Tunnel2
+
+**Before** (when Tunnel2 was still plaintext):
+
+```
+The device looks up the destination IP address in the CEF table.
+The GRE header of the packet is removed and sent to port Tunnel2.
+The packet received on Tunnel2 sent up to upper OSI layers.
+The device receives an OSPF packet.
+```
+
+**After:**
+
+```
+The device looks up the destination IP address in the CEF table.
+ESP receives a ESP PDU which requires to be authenticated and decrypted.
+ESP finds a matching SPI for the encrypted packet and decrypts it.
+The device looks up the destination IP address in the CEF table.
+The GRE header of the packet is removed and sent to port Tunnel2.
+The packet received on Tunnel2 sent up to upper OSI layers.
+The device receives an OSPF packet.
+```
+
+Two ESP lines appear where there were none, on the same tunnel, on the
+same router. Nothing else in the path changed.
+
+## Real user traffic, not just routing protocol traffic
+
+Better evidence than an OSPF hello, because it is traffic a user would
+actually generate. BAF-SW1's VLAN 99 management SVI (**172.16.1.162**)
+pinging HQ-CORE1, as processed by BAF-R1:
+
+```
+GigabitEthernet0/1 receives the frame.
+The subinterface GigabitEthernet0/1.99 accepts frames from this VLAN.
+The device de-encapsulates the PDU from an IEEE 802.1Q frame.
+The routing table finds a routing entry to the destination IP address.
+The destination network can be reached via 172.16.2.17.
+The packet received on Tunnel1 needs to be encapsulated in GRE.
+The packet received is encapsulated in GRE.
+The traffic is interesting traffic and needs to be encrypted
+    and encapsulated in IPSec PDUs.
+ESP encrypts the received packet.
+An IPSEC (ESP/AH) message is sending out of GigabitEthernet0/0.
+```
+
+and the echo reply returning, decrypted and delivered back to the LAN:
+
+```
+ESP receives a ESP PDU which requires to be authenticated and decrypted.
+ESP finds a matching SPI for the encrypted packet and decrypts it.
+The GRE header of the packet is removed and sent to port Tunnel1.
+The device encapsulates the PDU into an IEEE 802.1Q frame.
+GigabitEthernet0/1 sends out the frame.
+```
+
+A full round trip of a **172.16.x.x unicast between two real devices**,
+encrypted in both directions. This partly answers the V3b caveat; V3b
+stays open for a PC-to-server test once DHCP and the servers exist.
+
+## At ISP-A: nothing but public addresses
+
+All four tunnels, both directions, as seen by the ISP:
+
+```
+HQ-R2  -> 203.0.113.10        HQ-R1  -> 203.0.113.10
+DLA-R1 -> 203.0.113.6         DLA-R1 -> 203.0.113.2
+BAF-R1 -> 203.0.113.2         HQ-R1  -> 203.0.113.14
+```
+
+**The plaintext GRE trap described above is now gone**: there is no longer
+any unencrypted tunnel traffic on the ISP links, so a capture there cannot
+pick up a misleading frame.
+
+## The Type column quirk, confirmed a second time
+
+Even with every tunnel encrypted, frames still appear in the event list
+typed `OSPF` with destination `224.0.0.5` — the frame quoted at the top of
+this section is labelled exactly that way, while its own decision log
+shows ESP decrypting it.
+
+**This is now confirmed twice, in opposite directions.** Read the decision
+log. Never the Type column.

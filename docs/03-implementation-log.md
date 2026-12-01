@@ -98,6 +98,19 @@ to bite, kept at the top so they are easy to find during a build.
   snapshot. Corroborating signs: the console sits in **user mode** with
   "console primed", and `show version` reports a tiny uptime with
   `System returned to ROM by power-on`.
+- **An entry added to an ALREADY-BOUND crypto map goes live the instant it
+  is complete.** There is no "apply" step. Build the unbound end first,
+  then land the live entry and the far end's binding together.
+- **`no crypto map BANK-MAP` on an interface unbinds ALL entries.** Once a
+  map holds two tunnels, that command takes down a working one too. The
+  rollback for a live map is always the single entry number:
+  `no crypto map BANK-MAP 20`.
+- **PT misattributes `#recv errors` between SAs sharing one crypto map.**
+  With two peers, one SA's inbound packet count is added to the *other*
+  SA's recv-error counter (exactly equal, including the starting value).
+  The `show crypto ipsec sa` output is also malformed and the SAs collide
+  on `conn id`. Verify by comparing the far end's `encaps` with the local
+  `decaps`. (Found 2026-12-01.)
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -1990,3 +2003,145 @@ DLA-R1 showed `QM_IDLE ... ACTIVE (deleted)` while HQ-R1 showed a clean
 `ACTIVE`, and phase 2 was demonstrably healthy on both (counters climbing,
 ESP SAs ACTIVE with fresh SPIs). Recorded as a cosmetic PT oddity; the
 phase 2 evidence is what matters and it is unambiguous.
+
+## 2026-12-01 — Layer 7 complete: all four tunnels encrypted
+
+Rolled out one tunnel at a time. Before starting, `pt_project_metadata`
+confirmed `pkt/phase-07-ipsec-canary.pkt` was the open file.
+
+### The thing that made each tunnel different: which end was already live
+
+A crypto map does nothing until it is bound to an interface, but once it
+**is** bound, any new entry added to it goes live **the moment that entry
+is complete**. So the risk changed at every step, and the order had to
+change with it.
+
+| Tunnel | HQ end bound already? | Branch end bound already? | Live as typed |
+|---|---|---|---|
+| HQ-R1 ↔ DLA-R1 (canary) | no | no | neither — bind both at the end |
+| HQ-R2 ↔ DLA-R1 | no (HQ-R2 blank) | **yes** | **DLA-R1 entry 20** |
+| HQ-R1 ↔ BAF-R1 | **yes** | no (BAF-R1 blank) | **HQ-R1 entry 20** |
+| HQ-R2 ↔ BAF-R1 | **yes** | **yes** | **both entry 20s** |
+
+The pattern each time: build the *unbound* end completely first (inert,
+nothing changes), then land the live piece and the binding **together** as
+parallel commands so they fall in the same simulation tick. That worked —
+the canary's two `%CRYPTO-6-ISAKMP_ON_OFF` messages carried identical
+timestamps, and no tunnel adjacency ever dropped during the whole rollout.
+
+For the last tunnel there was no unbound end at all: both entry 20s went
+live as typed, so both had to land together.
+
+**The safety net was always the other tunnel.** Each branch has two, and
+we never touched both at once, so each site kept a working path to HQ
+throughout. This is the redundancy from D-04 earning its keep during a
+maintenance window, not just during a failure.
+
+### Rollback, and a trap inside it
+
+```
+no crypto map BANK-MAP 20       <- correct: removes one tunnel
+no crypto map BANK-MAP          <- WRONG once a map has two entries
+```
+
+Once a crypto map holds two entries, unbinding it from the interface takes
+**both** tunnels down, including a working one. The rollback for any live
+map is always the single entry number.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| ISAKMP SAs, DLA-R1 | 2 — `203.0.113.2` and `203.0.113.6`, both `QM_IDLE` ✅ |
+| ISAKMP SAs, BAF-R1 | 2 — `203.0.113.2` and `203.0.113.6`, both `QM_IDLE` ✅ |
+| Canary SA undisturbed | encaps **109 → 116**, decaps **114 → 121** ✅ |
+| New SA (203.0.113.6) | encaps **9 → 16**, decaps **9 → 16** ✅ |
+| All four adjacencies | FULL ✅ |
+| DLA-R1 → HQ, Bafoussam | 5/5, 5/5 ✅ |
+| BAF-R1 → HQ cores, Douala | 5/5, 5/5, 5/5 ✅ |
+| NVRAM after `write memory` | HQ-R1 149, HQ-R2 148, DLA-R1 162, BAF-R1 162 ✅ |
+
+### V3 after the rollout — using the decision log, not the Type column
+
+The old proof compared Tunnel1 (encrypted) against Tunnel2 (plaintext) on
+DLA-R1. That control is gone now, by design — so the new proof is the
+**same tunnel before and after**.
+
+`DLA-R1`, inbound from HQ-R2 on **Tunnel2**, *before* the rollout:
+
+```
+The GRE header of the packet is removed and sent to port Tunnel2.
+The device receives an OSPF packet.
+```
+
+The same frame *after*:
+
+```
+ESP receives a ESP PDU which requires to be authenticated and decrypted.
+ESP finds a matching SPI for the encrypted packet and decrypts it.
+The GRE header of the packet is removed and sent to port Tunnel2.
+The device receives an OSPF packet.
+```
+
+Two ESP lines appear where there were none. That is the whole change.
+
+We also caught **real user traffic** being encrypted, which is better
+evidence than an OSPF hello. `BAF-SW1` (VLAN 99 SVI, 172.16.1.162) pinging
+HQ-CORE1, as seen on BAF-R1:
+
+```
+The subinterface GigabitEthernet0/1.99 accepts frames from this VLAN.
+The destination network can be reached via 172.16.2.17.
+The packet received on Tunnel1 needs to be encapsulated in GRE.
+The traffic is interesting traffic and needs to be encrypted ...
+ESP encrypts the received packet.
+An IPSEC (ESP/AH) message is sending out of GigabitEthernet0/0.
+```
+
+and the reply coming back decrypted and forwarded to the LAN. This is a
+**172.16.x.x unicast between two real devices**, so it partly answers the
+V3b caveat already — though V3b stays open for a PC-to-server test after
+DHCP.
+
+At ISP-A, all four tunnels now appear with only their public addresses:
+
+```
+HQ-R2  -> 203.0.113.10      HQ-R1  -> 203.0.113.10
+DLA-R1 -> 203.0.113.6       DLA-R1 -> 203.0.113.2
+BAF-R1 -> 203.0.113.2       HQ-R1  -> 203.0.113.14
+```
+
+**No plaintext GRE remains anywhere between the sites.** The mixture that
+previously made captures confusing is gone.
+
+### The Type column quirk, reconfirmed
+
+Even with every tunnel encrypted, frames still appear in the event list
+typed `OSPF` with destination `224.0.0.5` — frame 385 is labelled that way
+while its own decision log shows ESP decryption. This is the same
+inconsistency recorded on 2026-12-01 and it is now doubly confirmed.
+**Read the decision log, never the Type column.**
+
+### ⚠ PT counter bug: recv errors misattributed between SAs on one map
+
+Once DLA-R1 had two peers, the canary's SA started reporting `#recv
+errors` climbing from 0:
+
+| Read | `203.0.113.6` SA decaps | `203.0.113.2` SA **recv errors** |
+|---|---|---|
+| first | 9 | 9 |
+| second | 16 | 16 |
+
+**Exactly equal, including the starting value.** DLA-R1 is tallying the
+*new* peer's inbound packets as errors against the *canary's* SA.
+
+It is not real loss: HQ-R1 reports `#recv errors 0` and its `encaps 123`
+matches DLA-R1's `decaps 121` (two in flight), so every packet is arriving
+and being decrypted. Supporting evidence that this is a PT defect: the
+`show crypto ipsec sa` output is visibly malformed with two peers (the
+`.6` SA details are printed nested inside the `.2` peer's block), and the
+two SAs collide on `conn id: 2008`.
+
+**Consequence for marking:** on a router with more than one peer in one
+crypto map, `#recv errors` in PT cannot be trusted. Compare the far end's
+`encaps` with the local `decaps` instead.
