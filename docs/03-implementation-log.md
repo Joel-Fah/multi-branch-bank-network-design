@@ -210,6 +210,11 @@ to bite, kept at the top so they are easy to find during a build.
   single-line banner: `banner motd #TEXT#`.
 - **Never put `exec-timeout` on `line con 0`** — the console is how the
   bridge drives every device, and an idle logout would cut it off.
+- **Applying a control to "the VTY lines" is not the same as applying it
+  to every VTY line.** Routers and switches have `0 4` **and** `5 15`;
+  lines are allocated lowest-free-first, so an unprotected `5 15` is
+  reachable by anyone who first occupies `0 4`. Always verify with
+  `show running-config | begin line vty` and read **both** blocks.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -3076,3 +3081,115 @@ time-permitting and were **not reached**. They are designed in docs/08
 §8.2 and remain the first thing to build if time allows. A8 in particular
 needs a second MAC presented to a secured port, which means moving a cable
 in the GUI — not something the bridge can do cleanly.
+
+## 2026-12-01 — F2b: the failover measurement F2 could not make
+
+F2 was invalid as a convergence measurement because its ping target,
+SRV-APP, is single-homed to the very switch being failed. F2b fixes both
+flaws in the method:
+
+- **target**: `172.16.0.134` (SRV-NET), which hangs off **HQ-CORE2**, so it
+  stays reachable while HQ-CORE1 is down — the ping then measures the
+  gateway failover and nothing else;
+- **source**: **HQ-ADMIN**, not a user PC, because SERVERS-PROTECT permits
+  ICMP into VLAN 20 only from the management subnet (rule 5). A user PC
+  would have been denied by our own ACL and the test would have "failed"
+  for the wrong reason.
+
+### Two independent measurements, and they agree
+
+| Method | Result |
+|---|---|
+| Continuous ping from HQ-ADMIN | **6 replies lost (~6-7 s)**, then steady; TTL 127 throughout |
+| HQ-CORE2's log | ports down **18:05:16.055** → HSRP **Vlan99 Standby → Active 18:05:23.055** = **+7.0 s** |
+
+Also logged: Vlan20 at +6.0 s, Vlan10 at +7.0 s, and the OSPF Vlan99
+neighbour dropping at +39 s on the dead timer — long after traffic had
+already recovered, which is the point: **HSRP, not OSPF, carries the
+gateway failover.**
+
+**Which number to quote, and why.** The log timestamp is the precise one.
+A timed-out ping line can occupy more wall-clock time than the 1 s send
+interval, so a lost-reply count is a **lower-bound estimate** rather than a
+stopwatch. Quoting "6 lost replies" as "6 seconds" would be reading more
+precision into it than it carries. The two agree to within a second, which
+is what makes the pair convincing.
+
+### The restore is the quieter result
+
+Restoring the ports at **18:06:40** cost **no lost replies at all** — only
+two slower ones (28 ms, 54 ms). CORE1 preempting back does not interrupt
+traffic, because either core can reach SRV-NET; only the virtual IP's owner
+changes. A failover costs ~7 s; the failback costs nothing. Worth saying in
+the report, because it is not obvious that the two directions differ.
+
+### Independent reproduction
+
+F2b's **+7.0 s for Vlan99** is exactly the figure F2 produced for the same
+group from a different run. Two separate tests, days apart in build terms,
+agreeing to the tenth of a second — that is as close to a repeatable
+measurement as this project gets.
+
+### Recovery verified
+
+| Check | Result |
+|---|---|
+| HQ-CORE1 HSRP | Active at 105 on Vlan10, Vlan20, Vlan99 ✅ |
+| HQ-ACC1 Gi0/1 / Gi0/2 | `Root FWD` / **`Altn BLK`** ✅ |
+| HQ-ACC1 Fa0/21 (HQ-ADMIN) | `Desg FWD` ✅ |
+
+## 2026-12-01 — Consistency audit, and a real security gap it found
+
+### Addressing: clean
+
+Checked the built network against docs/01 and docs/06 mechanically:
+
+- **every address configured on a device appears in docs/06** — no
+  undocumented addresses;
+- **every address inside 172.16.0.0/22 sits in the correct subnet with the
+  correct mask** per docs/01's allocation table;
+- the PT hosts, which have no `.cfg` file, were verified live: SRV-WEB
+  `172.16.0.180/29` gw `.177`, HQ-ADMIN `172.16.0.151/28` gw `.145`. Both
+  match docs/06.
+
+Three apparent contradictions turned out to be the documents working
+correctly: `172.16.0.160/29` and `172.16.1.64/28` appear **only in the
+change-history sections** of docs/01 and docs/06, recording drift that was
+caught and corrected. The live allocation is `/28` for the VPN pool and
+`/29` for Douala management everywhere it matters.
+
+### ⚠ The gap: `line vty 5 15` on the four routers had no `access-class`
+
+```
+line vty 0 4
+ access-class MGMT-ONLY in     <- present
+ transport input ssh
+line vty 5 15
+ exec-timeout 5 0              <- access-class MISSING
+ transport input ssh
+```
+
+**How it happened.** MGMT-ONLY was applied with `access-class` on
+`line vty 0 4` for the routers but on **both** ranges for the switches.
+The hardening layer later added `transport input ssh`, `login local` and
+`exec-timeout` to both ranges on every device — so lines 5-15 looked
+configured, and the omission was invisible unless you compared the two
+blocks line by line.
+
+**Why it matters.** VTY lines are allocated **lowest-free-first**. An
+attacker on a user VLAN who opens five sessions to occupy lines 0-4 would
+land on line 5 — which had no source restriction at all. The protection
+MGMT-ONLY exists to provide would have been bypassable by anyone patient
+enough to open six connections. SSH authentication would still have
+applied, but the defence-in-depth layer that makes a stolen password
+useless from the wrong subnet would have been gone.
+
+**Fixed** on HQ-R1, HQ-R2, DLA-R1 and BAF-R1 and saved. Verified that
+HQ-CORE1 and BAF-SW1 (and therefore the switch set) already had it on both
+ranges.
+
+**The lesson for the report:** applying a control to "the VTY lines" is not
+the same as applying it to *every* VTY line that exists. Always finish with
+`show running-config | begin line vty` and read both blocks. This is the
+second time in this project that a control was present but incomplete —
+the first was SERVERS-PROTECT on one core only.
