@@ -159,6 +159,17 @@ to bite, kept at the top so they are easy to find during a build.
   HQ-CORE1's ports unplugged the server itself and the "outage" was just
   the length of the induced fault. Pick a target reachable independently
   of the device being failed.
+- **Both PT crashes so far hit the SECOND 3560 touched in quick
+  succession.** First: reloading HQ-CORE2 right after HQ-CORE1. Second:
+  applying an outbound ACL to HQ-CORE2's SVI right after HQ-CORE1's.
+  Correlation, not proven cause — but **snapshot before touching the
+  second core, and leave a gap between the two.** (2026-12-01.)
+- **A `permit ip any any` ACL cannot test whether ACLs are enforced** — it
+  behaves identically enforced or ignored. Use a rule with a visible
+  effect (a `deny` you can ping against).
+- **An SVI ACL is only crossed by INTER-VLAN traffic.** Two hosts in the
+  same VLAN are switched and never touch the SVI, so they cannot test an
+  ACL applied to it. Probe from a different VLAN.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2470,3 +2481,72 @@ With the forwarding inter-core link `Fa0/23` shut on HQ-CORE2,
 SRV-APP → SRV-NET answered **8/10** (the two losses are STP settling and
 ARP immediately after the link went down). VLAN 20 survived across Fa0/24,
 which is what the test asks. No duration measured, as agreed.
+
+## 2026-12-01 — Layer 9 (NAT/ACL) step 1: PT crashed during the SVI ACL test
+
+### The corrected test
+
+The first version of this test was wrong, and the correction is worth
+keeping because the mistake is an easy one:
+
+- a `permit ip any any` ACL **looks identical whether it is enforced or
+  silently ignored**, so it cannot detect the thing we are testing for;
+- the ping chosen to probe it, SRV-APP → SRV-NET, is **intra-VLAN**. Both
+  are in VLAN 20, so the frame is switched and never passes through the
+  Vlan20 SVI at all, in or out.
+
+The corrected test uses a rule whose effect is visible, and traffic that
+genuinely crosses the SVI outbound (VLAN 10 → VLAN 20):
+
+```
+ip access-list extended ACL-SVI-TEST
+ deny icmp any host 172.16.0.132
+ permit ip any any
+!
+interface Vlan20
+ ip access-group ACL-SVI-TEST out
+```
+
+From **HQ-PC01** (VLAN 10): ping `172.16.0.132` must **fail** and ping
+`172.16.0.134` must **succeed**. Applied to **both** cores, because
+HQ-PC01's traffic may route through either.
+
+### What happened
+
+`HQ-CORE1` accepted all of it (`ip access-group ACL-SVI-TEST out` returned
+ok). The identical batch sent to `HQ-CORE2` returned:
+
+```
+HQ-CORE2: could not use the console - No answer from PT (bridge timeout).
+```
+
+and every subsequent call returned "Packet Tracer is not connected over any
+channel". `pgrep` finds **no Packet Tracer process**, and `~/pt/saves/` is
+empty — the same signature as the crash recorded on 2026-11-30.
+
+**This is the second PT crash of the project, and both involved a 3560.**
+The first was reloading HQ-CORE2 immediately after HQ-CORE1; this one was
+applying an outbound ACL to a 3560 SVI on the second core.
+
+**Stated carefully: this is a correlation, not a proven cause.** HQ-CORE1
+accepted the same commands seconds earlier without trouble. It may be the
+SVI outbound ACL, it may be the second 3560 in quick succession (which is
+what the earlier crash looked like), or it may be unrelated. What can be
+said is that **both crashes happened on the second 3560 to be touched in
+quick succession**, which is a pattern worth respecting.
+
+### Nothing was lost
+
+- `pkt/phase-08-dhcp-services.pkt` was saved **before** the test ACL, so
+  reopening it gives a clean state with no `ACL-SVI-TEST` anywhere.
+- Startup-configs on all 15 devices were written and committed in
+  `926bb39`.
+- The only casualty is the throwaway test ACL, which we intended to remove
+  anyway.
+
+### Consequence for the layer
+
+The SVI outbound ACL question is **still unanswered**, and it is the
+question the whole ACL design depends on (docs/08 §2.5). It has to be
+re-run after PT is restarted — carefully, one core at a time, with a
+snapshot first.
