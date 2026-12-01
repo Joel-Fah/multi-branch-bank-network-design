@@ -111,6 +111,42 @@ to bite, kept at the top so they are easy to find during a build.
   The `show crypto ipsec sa` output is also malformed and the SAs collide
   on `conn id`. Verify by comparing the far end's `encaps` with the local
   `decaps`. (Found 2026-12-01.)
+- **The MCP bridge SERIALISES calls — you cannot overlap a long ping with
+  a config change.** Two `pt_cli` calls sent together appear simultaneous
+  because both are fast, but a `pt_host_command` ping of 90-200 packets and
+  a `pt_cli` shutdown run one after the other. Any test needing traffic to
+  flow *during* a failure must be measured from **log timestamps**, not
+  from a lost-ping count. (Found 2026-12-01 — it invalidated three V4
+  attempts.)
+- **Use TTL to prove a capture spanned a failover.** From a Douala PC to
+  SRV-APP the TTL is 125 via HQ-R1 and 124 via HQ-R2. A ping run that does
+  not show the TTL change did not span the event, whatever its loss count
+  says.
+- **Let NTP poll several times before judging it.** A client shows
+  `Clock is unsynchronized, stratum 16` with a huge offset at first; PT
+  steps the clock by itself once `reach` climbs (37 → 377). We nearly
+  added an unnecessary `clock set` bootstrap on twelve devices because we
+  read `show ntp status` too early.
+- **PT's `ping -n <count>` works on a PC** and reports a loss count. It
+  runs at about **1.07 s per packet** (measured: 213 s for 200 packets,
+  bracketed between two NTP-synced `show clock` reads).
+- **`pt_host_ip_config(mode="dhcp")` often returns an APIPA 169.254.x.x
+  address while still reporting `lease: true`.** Follow it with
+  `pt_host_command(host, "ipconfig /renew")`, which works immediately.
+- **PT's `show ip dhcp pool` under-reports excluded addresses** — it said
+  `Excluded addresses: 1` for a five-address exclusion that had in fact
+  been applied. Verify by looking at the first lease handed out, not the
+  counter.
+- **PT seeds its factory `serverPool` from the server's own subnet**, with
+  a range that overruns its own mask and a gateway/DNS of 0.0.0.0. Delete
+  it, or it can answer a request it should never have matched.
+- **`pt_web_browser` cannot tell "load failed" from "served a
+  byte-identical page"** — it returns `ok=false` with a warning in both
+  cases. Request a *different* page (e.g. `/helloworld.html`) to prove
+  name resolution and HTTP really work.
+- **There is no MCP setter for a Server-PT's NTP service.** DHCP, DNS,
+  HTTP, TFTP, FTP, SYSLOG and EMAIL have one; NTP must be switched on in
+  the GUI.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2145,3 +2181,196 @@ two SAs collide on `conn id: 2008`.
 **Consequence for marking:** on a router with more than one peer in one
 crypto map, `#recv errors` in PT cannot be trusted. Compare the far end's
 `encaps` with the local `decaps` instead.
+
+## 2026-12-01 — Layer 8: DHCP, DNS, servers, NTP and Syslog
+
+### What was built
+
+| Server | Address | Services ON |
+|---|---|---|
+| SRV-NET | 172.16.0.134 /28, gw .129 | DHCP, DNS, Syslog, NTP |
+| SRV-APP | 172.16.0.132 /28, gw .129 | HTTP, HTTPS |
+| SRV-DB | 172.16.0.133 /28, gw .129 | **none** |
+| SRV-WEB | 172.16.0.180 /29, gw .177 | HTTP, HTTPS |
+
+TFTP, FTP, SMTP and POP3 were switched **off** on all four, item by item,
+and HTTP/HTTPS off on SRV-NET and SRV-DB. Least functionality is a real
+step, not a formality — a Server-PT arrives with several of these on.
+
+The servers' gateway `172.16.0.129` is the **VLAN 20 HSRP virtual IP**
+(`show standby brief` confirms `Vl20 ... Virtual IP 172.16.0.129`), for the
+same reason the PCs get `172.16.0.1`: it survives a core switch failing.
+
+### ⚠ The factory DHCP pool was a live hazard
+
+Creating `HQ-USERS` revealed PT's default `serverPool`, which it had seeded
+from the server's own subnet:
+
+```
+serverPool  network 172.16.0.128  mask 255.255.255.240
+            start   172.16.0.128  end  172.16.2.127   max_users 512
+            gateway 0.0.0.0       dns  0.0.0.0
+```
+
+Three things wrong with it: it covers the **servers** subnet where every
+address is static and pointed at by DNS records; its range **runs past the
+end of its own mask** (a /28 ending at .143, but claiming through
+172.16.2.127, which is our infrastructure range); and it would hand out
+gateway and DNS of `0.0.0.0`, breaking a client in a way that looks like a
+routing fault.
+
+It should never match, because our relayed requests carry a giaddr of
+172.16.0.2/.3 which selects `HQ-USERS`. But "should never match" is what
+fails during a demo. **Deleted** — PT allowed it, no fallback needed.
+
+### DHCP: the pool is expressed differently on a server and a router
+
+A router pool is the whole network with `ip dhcp excluded-address` ranges
+carved out. A PT server takes a **start address and a maximum number of
+users**. So HQ excludes nothing and instead starts at `.6` with 121 users.
+PT computed the end itself as `.126`, independently confirming
+`6 + 121 − 1 = 126`.
+
+The mask inside the pool is the **client's** mask (`255.255.255.128`), not
+the server's own `/28`. A server can serve a subnet it is not on — that is
+what the relay is for.
+
+### D1–D3: pass
+
+| | Address | Mask | Gateway | DNS |
+|---|---|---|---|---|
+| HQ-PC01–06 | .7 .9 .11 .12 .13 .15 | /25 | **172.16.0.1** | .134 |
+| DLA-PC01–04 | 172.16.1.6 .7 .8 .10 | /26 | 172.16.1.1 | .134 |
+| BAF-PC01–02 | 172.16.1.135 .136 | /27 | 172.16.1.129 | .134 |
+
+The HQ gateway is the **HSRP virtual IP**, not .2 or .3 — D1's real point.
+Douala's first lease was `.6`, proving the `.1–.5` exclusion took effect
+**despite PT reporting `Excluded addresses: 1` instead of 5**. The lease is
+the evidence; that counter is wrong.
+
+### S1–S4: pass
+
+- **S1** `http://app.bank.internal` loads at HQ, Douala and Bafoussam.
+- **S2** `nslookup www.bank.internal` → **172.16.0.180**, the private DMZ
+  address, from both an HQ and a branch PC. No NAT hairpinning.
+- **S3** Syslog collecting, with millisecond timestamps.
+- **S4** `Clock is synchronized, stratum 2, reference is 172.16.0.134` on a
+  router, a multilayer switch, an access switch **and both branch devices**
+  — which reach the server through the encrypted tunnels. Offsets −7 to
+  +9 ms; clocks agree to ~0.2 s.
+
+**We nearly got S4 wrong.** At first every client showed
+`Clock is unsynchronized, stratum 16` with an offset of 1065081491001 ms
+(~33.8 years), because the devices boot to March 1993. The conclusion drawn
+was that IOS would refuse to step an offset that large and that `clock set`
+would be needed as a bootstrap. **That was wrong.** Given more polling
+cycles (`reach` climbing 37 → 377) PT stepped the clocks by itself, and no
+`clock set` was needed. The lesson is to let NTP poll several times before
+judging it: a single early `show ntp status` says nothing.
+
+### Syslog showed exactly why NTP matters
+
+Before the clocks converged, the collector held this:
+
+```
+01:32:05  172.16.2.10   (DLA-R1)
+04:17:07  172.16.2.5    (HQ-R2)
+06:47:48  172.16.0.130  (HQ-CORE1)
+07:07:37  172.16.0.148  (HQ-ACC1)
+```
+
+Those events were seconds apart in reality and the devices disagree by
+**hours**. That is the log-correlation failure docs/07 §6 describes, visible
+in our own data. After NTP converged, the V4 timeline below correlates
+across four devices to the millisecond.
+
+Also worth noting: the branch routers log from their **tunnel** addresses
+(172.16.2.10, .14, .18, .22), so syslog from Douala and Bafoussam travels
+inside the encrypted tunnels.
+
+### V3b: pass — the caveat from V3 is now closed
+
+Real PC to real server, `172.16.1.6` → `172.16.0.132`, at DLA-R1:
+
+```
+The subinterface GigabitEthernet0/1.10 accepts frames from this VLAN.
+The packet received on Tunnel1 needs to be encapsulated in GRE.
+The traffic is interesting traffic and needs to be encrypted ...
+ESP encrypts the received packet.
+```
+
+and the reply `ESP finds a matching SPI for the encrypted packet and
+decrypts it.` This is the inner **172.16.x.x unicast** that V3 could not
+show before DHCP existed.
+
+### ⚠ V4: the lost-ping measurement is NOT obtainable through this bridge
+
+The plan was a continuous ping from a Douala PC while HQ-R1's G0/0 is shut,
+counting lost replies. **It does not work, and the reason is worth
+recording.**
+
+The MCP bridge **serialises calls**. A long `pt_host_command` ping and a
+`pt_cli` shutdown issued as "parallel" tool calls do not overlap — they run
+one after the other. Three attempts:
+
+| Attempt | Result | Why it proves nothing |
+|---|---|---|
+| ping -n 150 + shutdown | 150/150, 0 lost | never overlapped the failure |
+| ping -n 120 + shutdown | 120/120, 0 lost, **TTL 125 throughout** | TTL never changed, so the path never moved during the run |
+| shutdown, then ping -n 90 | 89/90, **TTL 124 throughout** | failover already complete before the ping started |
+
+The TTL is the giveaway: 125 on the short path via HQ-R1, **124** via HQ-R2
+(one extra hop, HQ-CORE2 → HQ-CORE1 to reach SRV-APP). A run that spans the
+failover must show the TTL change. None did.
+
+This also corrects an earlier guess: PT's `ping -n` is **not** faster than
+1/second. Bracketing a 200-ping run between two NTP-synced `show clock`
+reads gave 213 s for 200 pings, so ~1.07 s each. The problem is purely the
+serialisation, not the ping rate.
+
+**The log timestamps are the sound measurement**, and they are now precise
+because NTP works.
+
+### V4 measured from the logs — two independent runs
+
+**Run 1**
+
+| Time | Device | Event | Δ from failure |
+|---|---|---|---|
+| 15:13:34.953 | HQ-R1 | G0/0 administratively down, both tunnels down | 0 |
+| 15:13:36.715 | HQ-R2 | HSRP Grp 30 Standby → **Active** | **+1.76 s** |
+| 15:14:05.573 | BAF-R1 | Tunnel1 FULL→DOWN, *Dead timer expired* | **+30.62 s** |
+| 15:14:05.627 | DLA-R1 | Tunnel1 FULL→DOWN, *Dead timer expired* | **+30.67 s** |
+| 15:15:53.329 | HQ-R1 | G0/0 up (restore) | — |
+| 15:15:53.812 | HQ-R1 | HSRP Grp 30 Standby → **Active** (failback) | +0.48 s |
+| 15:16:03.34–.40 | all | four adjacencies LOADING → FULL | **+10.0 s** |
+
+**Run 2**
+
+| Time | Device | Event | Δ from failure |
+|---|---|---|---|
+| 15:22:08.886 | HQ-R1 | G0/0 administratively down | 0 |
+| 15:22:11.653 | HQ-R2 | HSRP Grp 30 Standby → **Active** | **+2.77 s** |
+| 15:22:43.448 | DLA-R1 | Tunnel1 *Dead timer expired* | **+34.56 s** |
+| 15:22:43.482 | BAF-R1 | Tunnel1 *Dead timer expired* | **+34.60 s** |
+| 15:24:18.394 | HQ-R1 | G0/0 up (restore) | — |
+| 15:24:19.751 | HQ-R1 | HSRP Standby → **Active** (failback) | +1.36 s |
+| 15:24:28.386–.397 | all | adjacencies LOADING → FULL | **+10.0 s** |
+
+**Do the two measurements agree?** There is only one measurement — the
+logs — because the ping count could not be obtained. But the **two runs
+agree with each other**, which is the next best thing: detection at 30.6 s
+and 34.6 s, recovery at 10.0 s both times, DMZ failover at 1.76 s and
+2.77 s.
+
+**Detection is 30–35 s, not the ~40 s predicted.** That is consistent with a
+40 s dead interval: the timer had already been counting since the last
+hello, 5–9 s before the failure. The dead interval is the **maximum**;
+average detection is dead interval minus half the hello interval.
+
+**V4's design prediction is confirmed:** the tunnel interface does *not* go
+down by itself (the static default route keeps a path to 203.0.113.2
+alive), so detection is entirely OSPF's dead timer. And the second,
+independent consequence happened exactly as predicted — the same shutdown
+dropped HQ-R1's DMZ HSRP priority to 95 and moved group 30 to HQ-R2 in
+under 3 s. **One link failure, two failovers, at very different speeds.**
