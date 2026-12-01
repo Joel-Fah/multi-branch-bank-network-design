@@ -317,3 +317,23 @@ requirement in docs/00 §2.
 | **V3b** with a PC-to-server unicast | superseded — V3b was in fact run with real PC traffic (172.16.1.6 → 172.16.0.132) once DHCP existed |
 | `login local` on `line con 0` | deliberately skipped: the console is how the MCP bridge reaches every device, so an error there would lock out all twelve at once. Recorded rather than hidden |
 | Teleworker remote-access VPN | out of scope by D-23 — designed on paper, not built |
+
+
+## S5 — email (added 2026-12-01)
+
+| ID | What it proves | How | Expected | Actual | ✓ |
+|---|---|---|---|---|---|
+| S5 | Staff can email between sites, and the ACL permits exactly SMTP and POP3 to the mail server | Configure HQ-PC01 as hq.user and DLA-PC01 as dla.user, both pointed at **mail.bank.internal**. DLA-PC01 sends to hq.user; HQ-PC01 receives and replies; DLA-PC01 receives the reply. Then read the SERVERS-PROTECT counters on both cores | Mail arrives both ways; the SMTP/POP3 counters increment on the rule matching each sender's subnet, and the Bafoussam rules stay at zero | **PASS.** Send and reply both delivered. Counters: **HQ-CORE1** `172.16.0.0/25 -> .135 eq smtp` **5**, `eq pop3` **5** (HQ-PC01's reply and collection); **HQ-CORE2** `172.16.1.0/26 -> .135 eq smtp` **6**, `eq pop3` **5** (DLA-PC01's send and collection); both cores' `172.16.1.128/27` rules **0**, correctly, since Bafoussam has no mail client configured | ✅ |
+
+**Why each core carried a different site.** HQ-CORE1 is HSRP active for
+VLAN 10, so HQ-PC01's mail is routed there. Branch traffic arrives through
+the tunnels on the HQ routers and reaches SRV-MAIL, which is physically on
+HQ-CORE2. The counters are therefore a nice incidental demonstration that
+**both** copies of SERVERS-PROTECT are live and doing work — the thing the
+earlier one-core finding was about.
+
+**Note on what S5 does and does not prove.** It proves mail is delivered
+and that the permits are being matched. It does **not** prove that the
+blocked cases are blocked — we did not attempt, for example, mail from the
+DMZ, because SRV-WEB has no mail client. The containment argument there
+rests on DMZ-IN (test A7) rather than on a direct email test.

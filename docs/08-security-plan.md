@@ -838,3 +838,59 @@ Deliberately out of scope, but they are what the design would want next:
 | **DHCP snooping + Dynamic ARP Inspection** | rogue DHCP servers and ARP spoofing |
 | **Out-of-band management for HQ-DMZ-SW** | the one switch with no logs and no time sync — D-13 |
 | **errdisable recovery** | a port-security shutdown currently needs a human — D-21 |
+
+
+## Addition (2026-12-01): email in SERVERS-PROTECT
+
+Six lines added to SERVERS-PROTECT on **both** cores, positioned **above**
+the final `deny ip any any`:
+
+```
+ remark === 7. Staff email to SRV-MAIL (SMTP and POP3 only) ===
+ permit tcp 172.16.0.0   0.0.0.127 host 172.16.0.135 eq 25
+ permit tcp 172.16.0.0   0.0.0.127 host 172.16.0.135 eq 110
+ permit tcp 172.16.1.0   0.0.0.63  host 172.16.0.135 eq 25
+ permit tcp 172.16.1.0   0.0.0.63  host 172.16.0.135 eq 110
+ permit tcp 172.16.1.128 0.0.0.31  host 172.16.0.135 eq 25
+ permit tcp 172.16.1.128 0.0.0.31  host 172.16.0.135 eq 110
+```
+
+The wildcards are the ones calculated in the subnetting report section 7:
+`0.0.0.127` for the HQ /25, `0.0.0.63` for the Douala /26, `0.0.0.31` for
+the Bafoussam /27.
+
+### ⚠ How to add lines above an existing deny
+
+A named ACL **appends**, so typing the permits normally would have put
+them *after* `deny ip any any`, where nothing would ever reach them — the
+ACL would look right and block all email. We removed the explicit deny,
+added the permits, then re-added the deny:
+
+```
+ip access-list extended SERVERS-PROTECT
+ no deny ip any any
+ ... the six permits ...
+ deny ip any any
+```
+
+**There is no exposure during that window.** Every ACL ends in an implicit
+deny that cannot be removed, so behaviour is identical while the explicit
+line is absent; the explicit line exists only to give a hit counter.
+
+### What is deliberately NOT permitted
+
+- **Management subnet → mail**: administrators do not need the mail service
+  from the management VLAN; their ICMP permit (rule 5) is separate.
+- **DMZ → mail**: a compromised web server must not reach the mail server.
+  DMZ-IN already blocks DMZ-to-internal, and this adds nothing to widen it.
+- **Server-to-server mail**: no other server sends mail.
+- **The teleworker VPN pool**: see the note below.
+
+### Future improvement, if the teleworker VPN is built
+
+The VPN pool 172.16.0.160/28 currently has exactly one permit — HTTPS to
+SRV-APP (rule 2). If the teleworker VPN of D-23 is ever built, that pool
+should also get **SMTP and POP3 permits to SRV-MAIL**, mirroring the
+HTTPS permit, or remote staff would reach the banking application but not
+their mail. Noted here so the omission is deliberate rather than
+forgotten.

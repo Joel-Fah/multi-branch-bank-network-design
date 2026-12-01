@@ -341,3 +341,41 @@ Things this design would want if it were real, deliberately out of scope:
 | Out-of-band management for HQ-DMZ-SW | so the DMZ switch can be logged and time-synced without a path from the DMZ into the management VLAN (section 8) |
 | A second DHCP server at HQ | SRV-NET is currently a single point of failure for HQ addressing |
 | DHCP snooping | to stop a rogue DHCP server on a user port answering before the real one |
+
+
+## Addition (2026-12-01): email
+
+The brief lists the HQ servers as "web, database and main servers". We
+read "main servers" as the banking application plus network services, and
+later realised the bank also needs **email** — an internal mail service is
+part of what "central banking services" means in practice.
+
+### SRV-MAIL
+
+| Setting | Value |
+|---|---|
+| Address | 172.16.0.135/28, gateway 172.16.0.129 |
+| Services ON | **EMAIL only** (SMTP and POP3) |
+| Everything else | OFF — HTTP, HTTPS, TFTP, FTP, SYSLOG, DHCP, DNS, NTP |
+| Mail domain | bank.internal |
+| Accounts | hq.user, dla.user (lab password only) |
+
+### The two protocols, in plain words
+
+- **SMTP** (Simple Mail Transfer Protocol, TCP port 25) **sends**. A client
+  hands a message to the server, and servers pass messages to each other.
+- **POP3** (Post Office Protocol version 3, TCP port 110) **collects**. A
+  client asks the server for messages waiting in its mailbox.
+
+Mail is therefore not peer-to-peer: DLA-PC01 never talks to HQ-PC01. Both
+talk to SRV-MAIL. That is why one ACL rule pair, to one host, covers the
+whole bank's email.
+
+### DNS record added on SRV-NET
+
+| Name | Type | Address |
+|---|---|---|
+| mail.bank.internal | A | 172.16.0.135 |
+
+The clients are configured with the **name**, not the address, so the mail
+server could be moved without touching any PC.

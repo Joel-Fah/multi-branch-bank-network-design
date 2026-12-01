@@ -1508,3 +1508,63 @@ time.** Listed as a future improvement.
 > real database and the real banking application, which PT cannot run; we will
 > stand in for them with a generic server and a service that proves
 > reachability.
+
+
+## D-29 — An email server at HQ, with its own ACL rules
+
+**What we chose**
+
+A fourth HQ server, **SRV-MAIL** at 172.16.0.135, running **only** the
+EMAIL service (SMTP and POP3) for the domain bank.internal. It sits on
+**HQ-CORE2**, and SERVERS-PROTECT permits TCP 25 and 110 to it from the
+three user subnets and from nowhere else.
+
+**Other options we considered**
+
+- No email at all, treating it as outside the brief.
+- Putting email on SRV-APP, which already runs a service.
+- Putting it in the DMZ beside the web server.
+- Permitting the whole bank (172.16.0.0/22) to reach it, rather than
+  listing the three user subnets.
+
+**Why we chose this**
+
+The brief says the branches need "access to the central banking
+services". We first read the HQ servers as web, database and application
+plus network services. Re-reading it, an internal **mail** service is part
+of what a bank's central services means in practice — staff at Douala and
+Bafoussam need to write to HQ. Leaving it out would have been a narrow
+reading of the requirement.
+
+**Why its own server and not SRV-APP.** Least functionality (docs/08
+section 5): a server that runs one service has one service to attack and
+one to patch. Adding SMTP and POP3 to the application server would also
+mean an ACL rule that could not distinguish "reach the app" from "reach
+the mail", because both would be the same host.
+
+**Why not in the DMZ.** The DMZ is for services the *internet* reaches.
+Our mail is internal only — nobody outside the bank sends to it — so
+putting it there would expose it for no benefit and would then need
+DMZ-IN holes to let staff back in to collect their mail.
+
+**Why HQ-CORE2.** SRV-APP and SRV-DB are both on HQ-CORE1. Putting mail on
+the other core means one core failure costs at most two of the four HQ
+servers rather than three. It does not fix the single-NIC weakness the F2b
+test exposed, but it spreads the damage.
+
+**Why the three user subnets and not 172.16.0.0/22.** Listing the whole
+bank would be one line instead of six and would look tidier. It would also
+silently permit the **management** subnet, the **DMZ** and the **VPN pool**
+to reach the mail server. The DMZ one matters: a compromised web server
+could then open a session to the mail service. Naming the three user
+subnets costs five extra lines and keeps the permission to exactly the
+people who need it.
+
+**The subnetting consequence: none.** docs/01 sized the servers subnet for
+3 servers + 20% growth = 4. SRV-MAIL is exactly that fourth server, so it
+fitted without changing a single subnet, mask or DHCP range. This is the
+clearest return on the growth allowance in the whole project — the
+allowance was not decoration, it absorbed a real requirement we had
+missed.
+
+---

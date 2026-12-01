@@ -353,3 +353,21 @@ block.
 **STP root and HSRP alignment is a later layer.** Layer 1 is cabling only. The
 intent is recorded here so that the later layer has something to be checked
 against.
+
+
+## Addition (2026-12-01): SRV-MAIL
+
+| Device | Model | Connects to | Port | Cable |
+|---|---|---|---|---|
+| SRV-MAIL | Server-PT | HQ-CORE2 | FastEthernet0/11 | straight-through |
+
+HQ-CORE2 `Fa0/11` is an access port in **VLAN 20** with PortFast and BPDU
+guard, exactly like the other server ports. Straight-through because
+switch-to-server is an unlike pair.
+
+**Why HQ-CORE2 and not HQ-CORE1.** SRV-APP and SRV-DB already hang off
+HQ-CORE1. Putting the mail server on the other core spreads the services
+across both, so losing one core does not take every server with it. It
+does not solve the single-NIC problem (see the F2/F2b finding), but it
+does mean a core failure now costs at most two of the four HQ servers
+instead of three.

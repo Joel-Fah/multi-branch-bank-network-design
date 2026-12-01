@@ -3193,3 +3193,76 @@ the same as applying it to *every* VTY line that exists. Always finish with
 `show running-config | begin line vty` and read both blocks. This is the
 second time in this project that a control was present but incomplete —
 the first was SERVERS-PROTECT on one core only.
+
+## 2026-12-01 — Layer 11: email (SRV-MAIL)
+
+A requirement we had missed. The brief asks for "access to the central
+banking services", and an internal mail service is part of what that means
+for a bank with staff at three sites. Added as **D-29**.
+
+### Built
+
+SRV-MAIL at **172.16.0.135/28**, gateway .129 (the VLAN 20 HSRP virtual
+IP), DNS .134, on **HQ-CORE2 Fa0/11** — access VLAN 20, PortFast, BPDU
+guard, straight-through cable. **EMAIL only**; HTTP, HTTPS, TFTP, FTP and
+SYSLOG all switched off. Domain `bank.internal`, accounts `hq.user` and
+`dla.user`. DNS record `mail.bank.internal -> 172.16.0.135` added on
+SRV-NET, and both clients point at the **name**, not the address.
+
+**The subnetting absorbed it with no change at all.** docs/01 sized the
+servers subnet for 3 servers + 20% growth = 4. SRV-MAIL is exactly that
+fourth server. No subnet, mask, DHCP range or wildcard changed. The growth
+allowance was not decoration — it absorbed a real requirement we had
+missed, which is the best evidence in the project that the sizing method
+was right.
+
+### ⚠ Adding permits above an existing deny
+
+A named ACL **appends**. Typing the six permits normally would have placed
+them *after* `deny ip any any`, where nothing reaches them: the ACL would
+have looked correct and blocked all email. We removed the explicit deny,
+added the permits, then re-added it:
+
+```
+ip access-list extended SERVERS-PROTECT
+ no deny ip any any
+ ... six permits ...
+ deny ip any any
+```
+
+No exposure in the window: every ACL ends in an **implicit** deny that
+cannot be removed, so behaviour is identical while the explicit line is
+absent. The explicit line exists only to give a hit counter.
+
+Applied to HQ-CORE1 first, verified, then HQ-CORE2 as a separate step —
+the discipline the earlier one-core finding taught us. Both now show the
+six permits at positions 13-18 with the deny last.
+
+### S5 passes, and the counters say something extra
+
+| Core | Rule | SMTP | POP3 |
+|---|---|---|---|
+| HQ-CORE1 | `172.16.0.0/25 -> .135` | **5** | **5** |
+| HQ-CORE2 | `172.16.1.0/26 -> .135` | **6** | **5** |
+| both | `172.16.1.128/27 -> .135` | 0 | 0 |
+
+DLA-PC01 sent to hq.user, HQ-PC01 received and replied, DLA-PC01 received
+the reply. Each core carried its own site's traffic — HQ-CORE1 is HSRP
+active for VLAN 10 so HQ-PC01 routes there, while branch traffic arrives
+through the tunnels and reaches SRV-MAIL, which sits on HQ-CORE2. So the
+test incidentally demonstrates **both** copies of SERVERS-PROTECT doing
+real work, which is exactly what the one-core finding was about.
+
+Bafoussam's rules sit at 0, correctly: no mail client is configured there.
+
+**What S5 does not prove.** It shows mail is delivered and the permits
+match. It does not show the blocked cases are blocked — we did not try
+mail from the DMZ, because SRV-WEB has no mail client. That containment
+argument rests on DMZ-IN (A7), not on an email test.
+
+### Mail is not peer-to-peer
+
+Worth stating for the report: DLA-PC01 never talks to HQ-PC01. Both talk
+to SRV-MAIL — SMTP (TCP 25) to hand a message over, POP3 (TCP 110) to
+collect. That is why one rule pair, to one host, covers the whole bank's
+email.

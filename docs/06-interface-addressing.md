@@ -341,3 +341,19 @@ used here to stand in for real public addresses. Neither is taken from our
 > addressing. It should gain 198.51.100.0/24 as the "internet" segment —
 > flagged rather than edited, because docs/01 is the addressing source of
 > truth and that is my call to make.
+
+
+## Addition (2026-12-01): SRV-MAIL
+
+| Device | Interface | IP | Mask | Gateway | DNS |
+|---|---|---|---|---|---|
+| SRV-MAIL | FastEthernet0 | 172.16.0.135 | 255.255.255.240 | 172.16.0.129 | 172.16.0.134 |
+
+`.135` is the next free address in the servers subnet 172.16.0.128/28,
+after .132 SRV-APP, .133 SRV-DB and .134 SRV-NET. The gateway is the
+VLAN 20 HSRP virtual IP, as for every other server.
+
+**The subnet absorbed it without any change.** docs/01 sized the servers
+subnet for 3 servers + 20% growth = 4. SRV-MAIL is exactly that fourth
+server. Used: .129 (HSRP), .130, .131 (cores), .132, .133, .134, .135 —
+seven of the fourteen usable addresses.
