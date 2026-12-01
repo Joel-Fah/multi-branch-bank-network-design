@@ -115,14 +115,14 @@ Recorded honestly rather than designed around:
 ## The report
 
 The full write-up is [`docs/report/REPORT.md`](docs/report/REPORT.md) —
-about 15,700 words and 14 figures, in two parts. Part I is the subnetting
+about 11,700 words and 9 figures, in two parts. Part I is the subnetting
 work: how we read the brief, why `172.16.0.0/22`, and every calculation
 step. Part II continues into the network that was built from that plan —
 thirteen techniques explained one at a time, four walkthroughs of what
 actually happens when two machines talk to each other, the evidence for
 each requirement, and an honest account of what went wrong.
 
-A Word version (A4, 42 pages, figures embedded) is produced from the
+A Word version (A4, 25 pages, figures embedded) is produced from the
 Markdown with `docs/report/build-docx.py`, which needs only Python and
 LibreOffice:
 
