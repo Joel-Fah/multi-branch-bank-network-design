@@ -178,6 +178,15 @@ to bite, kept at the top so they are easy to find during a build.
 - **A security control on one half of a redundant pair is not a control.**
   Always force the failover and re-run the test on the standby, or the
   first real failover removes the protection silently.
+- **HWIC-1GE-SFP is unusable in PT** — the port appears but there is no
+  `GLC-T` SFP in the catalogue to fit, the port stays down, and
+  `pt_add_link` fails with "link not found on GigabitEthernet0/0/0".
+  Use **HWIC-4ESW** instead, put the address on `interface Vlan1`, and
+  cable with a **straight-through** (it is a switchport, not a routed
+  port). (Found 2026-12-01.)
+- **"No NAT translations" proves nothing on its own.** Always show that
+  NAT *is* working for other traffic in the same table, or the absence of
+  entries could just mean NAT is misconfigured.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2681,3 +2690,166 @@ failover removes it silently, and nothing alerts. Both cores now carry it,
 and that has been demonstrated rather than assumed.
 
 Saved to startup-config on both cores; snapshot `pkt/phase-09-acl-cores.pkt`.
+
+## 2026-12-01 — Layer 9: internet edge, HQ-ADMIN and NAT
+
+### ⚠ The HWIC-1GE-SFP does not work — fallback used
+
+docs/08 §6.5 preferred `HWIC-1GE-SFP` with a `GLC-T` copper SFP. The module
+installs and the port appears, but **no SFP is available to fit**, and with
+an empty cage the port cannot be cabled at all:
+
+```
+pt_add_link ISP-A/GigabitEthernet0/0/0 <-> INTERNET-PC
+  -> "addLink returned but link not found on GigabitEthernet0/0/0"
+```
+
+The port also stayed `down/down` with its address configured. `GLC-T` does
+not appear in PT's HWIC catalogue (`pt_list_modules router_model=2911
+category=router_hwic` returns only HWIC-1GE-SFP, HWIC-2T, HWIC-4ESW,
+HWIC-8A and HWIC-AP-AG-B).
+
+**Fallback applied (pre-approved): `HWIC-4ESW`.** Four switchports
+`Fa0/0/0–3`, so the address goes on an SVI instead of the port:
+
+```
+interface Vlan1
+ ip address 198.51.100.1 255.255.255.0
+ no shutdown
+```
+
+Cable to INTERNET-PC is **straight-through** (switchport to PC), not
+crossover — the module changes the cable rule, because `Fa0/0/0` is a
+switch port, not a routed one.
+
+**Which option was used and why:** HWIC-4ESW, because HWIC-1GE-SFP is
+unusable in PT without an SFP that the catalogue does not offer. Recorded
+as a PT limitation per rule 8. docs/08 §6.5 should be amended to make
+HWIC-4ESW the primary choice.
+
+### ISP-A survived two power cycles intact
+
+Modules require a power-off, and power-on reloads from startup-config.
+Checked after **both** module changes:
+
+```
+Gi0/0  203.0.113.1   YES NVRAM up/up      S 203.0.113.4/30  via 203.0.113.18
+Gi0/1  203.0.113.9   YES NVRAM up/up      S 203.0.113.12/30 via 203.0.113.18
+Gi0/2  203.0.113.17  YES NVRAM up/up
+```
+
+`Method NVRAM` is the evidence it reloaded from startup-config. Both static
+routes present both times. The save in `926bb39` is what made this safe.
+
+### Unplanned provider-failure test — full recovery, no manual help
+
+ISP-A's power-off cut Douala off completely (both its tunnels cross ISP-A)
+and took Bafoussam's Tunnel1 down, exactly as predicted. After power-on:
+
+| Check | Result |
+|---|---|
+| All four tunnel adjacencies | **FULL** (DLA-R1 Tunnel1 passed through `INIT`) |
+| ISAKMP SAs, DLA-R1 | both `QM_IDLE/ACTIVE`, **new conn-ids 1078/1079** |
+| ISAKMP SAs, BAF-R1 | both `QM_IDLE/ACTIVE` (1020/1085) |
+| DLA-R1 → HQ-R1 / HQ-R2 loopbacks | 5/5, 5/5 |
+| DLA-R1 → Bafoussam | 5/5 |
+| DLA-PC01 → `http://app.bank.internal` | loads |
+
+**The IPsec SAs tore down with the provider and rebuilt themselves.** No
+`clear` of anything was needed and the SPF quirk did not appear. This is a
+better availability test than one we would have designed, because nobody
+chose when it happened.
+
+### ⚠ A result that looks like a failure and is not
+
+`DLA-R1# ping 172.16.0.132` returns `UUUUU`. That is **SERVERS-PROTECT
+working**, not a routing fault: it is a *router-sourced* ICMP, and rule 1
+permits only TCP 80/443 from `172.16.1.0/26`. Nothing matches, so
+`deny ip any any` catches it.
+
+Same trap as the `ping .134` correction, one layer out. **From here on,
+reachability into VLAN 20 must be tested with permitted traffic** (browse,
+nslookup) **or from HQ-ADMIN**. Pings to `172.16.2.x` loopbacks stay valid
+— they are not behind the ACL.
+
+### HQ-ADMIN built (D-18), and A4 passes
+
+PC on `HQ-ACC1 Fa0/21`, access VLAN 99, PortFast + BPDU guard,
+`172.16.0.151/28`, gateway `172.16.0.145` (the VLAN 99 HSRP VIP).
+
+| From | → .132 | → .133 | → .134 |
+|---|---|---|---|
+| HQ-ADMIN (172.16.0.151) | **3/3** | **2/3** (one ARP) | **3/3** |
+| HQ-PC01 (172.16.0.x user) | 0/3 | 0/3 | denied |
+
+**This pair is the cleanest evidence in the whole ACL layer.** Same ACL,
+same destinations, different source subnet. Rule 5
+(`permit icmp 172.16.0.144 0.0.0.15 172.16.0.128 0.0.0.15`) is the only
+ICMP permit, and it admits exactly the management subnet and nobody else.
+
+### NAT applied, and the exemption reasoning verified
+
+PAT on all four routers; static port-forwarding for SRV-WEB on HQ-R1
+(203.0.113.2) and HQ-R2 (203.0.113.6). Inside: HQ `G0/1`+`G0/2`, branches
+`G0/1.10`+`G0/1.99`. **Tunnel interfaces deliberately left unmarked.**
+
+**No NAT exemption was added, and the reasoning is confirmed by test.**
+
+Why none is needed, in two independent steps:
+
+1. Traffic from a branch PC to HQ is routed out **Tunnel1/Tunnel2**, which
+   carry no `ip nat outside`. NAT fires on an inside→outside interface
+   *pair*, so nothing is translated there.
+2. GRE then encapsulates it and the outer packet leaves `G0/0` (which *is*
+   `ip nat outside`) sourced from the router's **public** address
+   (203.0.113.10). `NAT-INSIDE` permits only `172.16.0.0 0.0.3.255`, so the
+   outer packet does not match either.
+
+docs/08 §6.3 already scopes the exemption to the plain-IPsec fallback,
+which we did not take.
+
+**The proof, in two halves — "no entries" only means something if NAT is
+demonstrably working:**
+
+DLA-R1, after a branch PC pinged the internet:
+
+```
+icmp 203.0.113.10:4  172.16.1.7:4  198.51.100.10:4   <- PAT IS working
+icmp 203.0.113.10:5  172.16.1.7:5  198.51.100.10:5
+icmp 203.0.113.10:6  172.16.1.7:6  198.51.100.10:6
+icmp 203.0.113.10:7  172.16.1.7:7  198.51.100.10:7
+```
+
+**No GRE entry, no tunnel-address entry**, despite both tunnels carrying
+OSPF hellos every 10 seconds throughout. And both adjacencies stayed
+`FULL` across the whole NAT rollout, on all four routers.
+
+### N1-N3
+
+HQ-R1's translation table holds all three results at once:
+
+```
+icmp 203.0.113.2:25  172.16.0.11:25  198.51.100.10:25    <- N3, PAT outbound
+icmp 203.0.113.2:26  172.16.0.11:26  198.51.100.10:26
+icmp 203.0.113.2:28  172.16.0.11:28  198.51.100.10:28
+tcp  203.0.113.2:443 172.16.0.180:443 ---                <- static, idle
+tcp  203.0.113.2:80  172.16.0.180:80  ---
+tcp  203.0.113.2:80  172.16.0.180:80  198.51.100.10:1025 <- N1, a LIVE session
+```
+
+| Test | Expected | Result |
+|---|---|---|
+| **N1** `http://203.0.113.2` | loads | **loads** ✅ |
+| **N1** `http://203.0.113.6` | does **not** load while HQ-R1 is DMZ-active | **does not load** ✅ — D-27 asymmetric NAT, as designed |
+| **N2** ping .180, .132 from outside | all fail | `Destination host unreachable` from 198.51.100.1 ✅ |
+| **N3** PAT entries | private:port → public:different port | ✅ both HQ and Douala |
+
+The last line of HQ-R1's table is the nicest single piece of evidence in
+this layer: an **active** translation with a real outside host,
+`198.51.100.10:1025`, which is INTERNET-PC's browser session to the bank's
+public site arriving through static NAT.
+
+**Note on N1's second half:** the `.6` failure is a *pass*. SRV-WEB's
+default gateway is the DMZ HSRP virtual IP `.177`, held by HQ-R1, so a
+session entering via HQ-R2 leaves via HQ-R1 and the translation does not
+match. That is D-27, written down before it was built and now observed.
