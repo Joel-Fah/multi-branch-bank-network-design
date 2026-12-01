@@ -66,9 +66,12 @@ allowance, is in [`docs/01-addressing-plan.md`](docs/01-addressing-plan.md).
 ## How to open the project
 
 1. Install **Cisco Packet Tracer 9.0.1** or later.
-2. Open `pkt/phase-11-email-final.pkt` — the finished network.
-   (`pkt/phase-10-hardening-final.pkt` is the state before the mail server
-   was added; the earlier files are the build phases in order.)
+2. Open `pkt/phase-12-sa-lifetime.pkt` — **the finished network**, and the
+   one to open if you only open one. The earlier files are the build
+   phases in order, each a working network at that stage:
+   `phase-11-email-final.pkt` is the state before the IPsec key lifetime
+   was raised, and `phase-10-hardening-final.pkt` the state before the
+   mail server was added.
 3. Devices require a login. The credentials are **lab-only** and are listed
    in [SECURITY.md](SECURITY.md) — please read that file before reusing
    anything from this repository.

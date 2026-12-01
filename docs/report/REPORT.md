@@ -1226,6 +1226,10 @@ asked.
 | **VPN** | Virtual Private Network |
 | **VTY** | Virtual Teletype (a remote login session line) |
 
-The device and port list is in `docs/05-topology-and-cabling.md`, and the
-full addressing and per-device interface tables are in
-`docs/01-addressing-plan.md` and `docs/06-interface-addressing.md`.
+The finished network is `pkt/phase-12-sa-lifetime.pkt`; the earlier files
+in that folder are the build phases in order. The device and port list is
+in `docs/05-topology-and-cabling.md`, the full addressing and per-device
+interface tables are in `docs/01-addressing-plan.md` and
+`docs/06-interface-addressing.md`, every device's configuration as read
+back from the equipment is in `configs/backup/`, and the build log with
+every problem and its diagnosis is `docs/03-implementation-log.md`.

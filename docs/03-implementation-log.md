@@ -159,11 +159,22 @@ to bite, kept at the top so they are easy to find during a build.
   HQ-CORE1's ports unplugged the server itself and the "outage" was just
   the length of the induced fault. Pick a target reachable independently
   of the device being failed.
-- **Both PT crashes so far hit the SECOND 3560 touched in quick
-  succession.** First: reloading HQ-CORE2 right after HQ-CORE1. Second:
-  applying an outbound ACL to HQ-CORE2's SVI right after HQ-CORE1's.
-  Correlation, not proven cause — but **snapshot before touching the
-  second core, and leave a gap between the two.** (2026-12-01.)
+- **PT has crashed four times, and the pattern is "the second device of
+  a pair, reloaded or reconfigured in quick succession".** The first two
+  hit the second **3560**: reloading HQ-CORE2 right after HQ-CORE1, and
+  applying an outbound ACL to HQ-CORE2's SVI right after HQ-CORE1's. The
+  third and fourth hit **routers**, which breaks the "it is a 3560
+  problem" theory we had: the fourth was during **BAF-R1's reload**, the
+  fourth router reloaded in a single run (HQ-R1, HQ-R2, DLA-R1, then
+  BAF-R1). PT's process disappeared entirely, mid-reload, and the bridge
+  reported "not connected over any channel".
+  **So: snapshot before every reload, not just before the second core,
+  and leave a gap between consecutive reloads.** Nothing was lost in the
+  fourth crash only because every router's `startup-config` had been
+  saved and the project snapshotted *before* the reload sequence began —
+  reopening the file rebuilt the state from NVRAM. That is the habit
+  worth keeping: a crash costs nothing if the last save is recent.
+  Correlation, not proven cause. (2026-12-01.)
 - **A `permit ip any any` ACL cannot test whether ACLs are enforced** — it
   behaves identically enforced or ignored. Use a rule with a visible
   effect (a `deny` you can ping against).
