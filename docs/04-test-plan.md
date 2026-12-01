@@ -229,15 +229,15 @@ is *failure*, and that failure is the proof.
 
 | # | Test | How | Expected | Actual | Status |
 |---|---|---|---|---|---|
-| A1 📷 | Branch PC **cannot ping** SRV-APP, but the browser works | from DLA-PC01: `ping 172.16.0.132`, then browse it | **ping fails**, page loads. Only HTTP/HTTPS is permitted; ICMP from user VLANs is not (docs/08 §2.4) | | ⬜ |
-| A2 📷 | Users cannot reach the database | from HQ-PC01 and DLA-PC01: ping and browse 172.16.0.133 | **both fail** at every site — D-16 isolation | | ⬜ |
-| A3 | The application **can** reach the database | from SRV-APP: ping 172.16.0.133 | succeeds — same VLAN, switched, never crosses the ACL | | ⬜ |
-| A4 | Administrators may ping the servers | from HQ-ADMIN: ping .132, .133, .134 | all succeed — the one ICMP permit | | ⬜ |
-| A5 📷 | SSH works from the admin PC only | SSH to a switch from HQ-ADMIN, then from HQ-PC01 | from HQ-ADMIN: login prompt, access granted. From HQ-PC01: **refused by MGMT-ONLY before any password** | | ⬜ |
-| A6 | Telnet is dead everywhere | telnet to any device from HQ-ADMIN | **refused** — `transport input ssh` | | ⬜ |
-| A7 | The DMZ is contained | from SRV-WEB: ping 172.16.0.133 and 172.16.0.146 | **both fail** — DMZ-IN rule 2. A compromised web server reaches nothing inside | | ⬜ |
-| A8 | Port security err-disables a port | connect a second MAC to a secured access port | port goes **err-disabled**, violation counter increments, log entry raised (D-21) | | ⬜ |
-| A9 | Unused ports are parked and dead | `show vlan brief`, `show interfaces status` | every unused port in **VLAN 998 PARKING** and administratively down; no spare port in VLAN 1 or VLAN 999 (D-22) | | ⬜ |
+| A1 📷 | Branch PC **cannot ping** SRV-APP, but the browser works | from DLA-PC01: `ping 172.16.0.132`, then browse it | **ping fails**, page loads. Only HTTP/HTTPS is permitted; ICMP from user VLANs is not (docs/08 §2.4) | **PASS (2026-12-01).** HQ-PC01 and DLA-PC01 both 0/3 to .132 with `Destination host unreachable` from the core; both load the page. ICMP from user VLANs matches no permit and falls to `deny ip any any` | ✅ |
+| A2 📷 | Users cannot reach the database | from HQ-PC01 and DLA-PC01: ping and browse 172.16.0.133 | **both fail** at every site — D-16 isolation | **PASS.** HQ-PC01 -> .133 **0/3**. The browse also fails, but note honestly that SRV-DB runs no HTTP at all (docs/07 section 5), so that half would fail with or without the ACL — **the ping is the meaningful evidence** | ✅ |
+| A3 | The application **can** reach the database | from SRV-APP: ping 172.16.0.133 | succeeds — same VLAN, switched, never crosses the ACL | **PASS.** SRV-APP -> .133 **3/3**. Same VLAN, so the frame is switched and never reaches the Vlan20 SVI where the ACL sits | ✅ |
+| A4 | Administrators may ping the servers | from HQ-ADMIN: ping .132, .133, .134 | all succeed — the one ICMP permit | **PASS.** HQ-ADMIN (172.16.0.151) -> .132 **3/3**, .133 **2/3** (one ARP), .134 **3/3**. The contrast with A2 is the clearest evidence in the ACL layer: same ACL, same destinations, only the source subnet differs. Rule 5 `permit icmp 172.16.0.144 0.0.0.15 172.16.0.128 0.0.0.15` is the only ICMP permit | ✅ |
+| A5 📷 | SSH works from the admin PC only | SSH to a switch from HQ-ADMIN, then from HQ-PC01 | from HQ-ADMIN: login prompt, access granted. From HQ-PC01: **refused by MGMT-ONLY before any password** | **PASS.** From HQ-ADMIN: banner displayed, password accepted, `Current privilege level is 15`. From HQ-PC01: `% Connection refused by remote host` **with no password prompt at all** — `access-class MGMT-ONLY` refuses at the transport, *before* authentication, so a stolen password is useless from the wrong subnet | ✅ |
+| A6 | Telnet is dead everywhere | telnet to any device from HQ-ADMIN | **refused** — `transport input ssh` | **PASS, but only as a pair.** Telnet from HQ-ADMIN to a hardened device returns `Open` then closes **with no banner and no prompt**, while SSH to the same device shows the banner and gives a shell. ⚠ The telnet result **alone proves nothing** — it looked identical before hardening, when no VTY password was set. Only the contrast shows `transport input ssh` doing the work | ✅ |
+| A7 | The DMZ is contained | from SRV-WEB: ping 172.16.0.133 and 172.16.0.146 | **both fail** — DMZ-IN rule 2. A compromised web server reaches nothing inside | **PASS.** SRV-WEB -> .133 **0/3** and -> .146 **0/3**, unreachable from 172.16.0.178. DMZ-IN counters read `deny ... (6 match(es))` — exactly the six blocked pings | ✅ |
+| A8 | Port security err-disables a port | connect a second MAC to a secured access port | port goes **err-disabled**, violation counter increments, log entry raised (D-21) | **NOT RUN.** Agreed as time-permitting; time ran out. Designed in docs/08 section 8.2. Needs a second MAC presented to a secured port, i.e. moving a cable in the GUI | ⬜ |
+| A9 | Unused ports are parked and dead | `show vlan brief`, `show interfaces status` | every unused port in **VLAN 998 PARKING** and administratively down; no spare port in VLAN 1 or VLAN 999 (D-22) | **NOT RUN.** Agreed as time-permitting; time ran out. Designed in docs/08 section 8.2 | ⬜ |
 
 ### Layer 10 — NAT, from outside
 
@@ -288,3 +288,32 @@ router.
 | H4c follow-up | SRV-APP → SRV-NET with the forwarding inter-core link `Fa0/23` shut on HQ-CORE2 | **PASS.** 8/10 replies (two lost to STP settling and ARP right after the link dropped). VLAN 20 survived across `Fa0/24`, which is the point of the test. No duration measured, as agreed | ✅ |
 | F2b | **New, not yet run.** Re-run F2 pinging **SRV-NET (172.16.0.134, on HQ-CORE2)** instead of SRV-APP, so the measurement isolates the gateway failover from the server's own cable | Not run | ⬜ |
 | R-single-homed | **New design item.** SRV-APP and SRV-DB are both single-homed to HQ-CORE1, so one core failure removes the application *and* its database together. HSRP protects the gateway, not the server attachment. Proposed fix: split them across the two cores, or dual-home with EtherChannel | Open | ⬜ |
+
+---
+
+## Final regression — one test per requirement (2026-12-01)
+
+Run on the finished network, after hardening. Each row maps to a
+requirement in docs/00 §2.
+
+| # | Requirement (docs/00) | Test | Result | ✓ |
+|---|---|---|---|---|
+| R1 | Secure inter-site communication | DLA-PC01 browses `http://app.bank.internal` | page loads; the same traffic was shown encrypted in V3b (`ESP encrypts the received packet` on DLA-R1) | ✅ |
+| R2 | Access to central banking services | the same page is the application on SRV-APP, served from VLAN 20 to all three sites | loads from HQ, Douala and Bafoussam | ✅ |
+| R3 | Automatic IP allocation | HQ-PC02 `ipconfig /renew` | `172.16.0.8`, mask `255.255.255.128`, gateway **172.16.0.1** (the HSRP VIP), DNS `172.16.0.134` | ✅ |
+| R4 | Secure remote connectivity | SSH from HQ-ADMIN to HQ-ACC3; SSH from HQ-PC01 | HQ-ADMIN: banner + shell. HQ-PC01: **refused, no prompt** | ✅ |
+| R5 | HQ redundancy | shut HQ-CORE1 Gi0/1, then restore | CORE2 Active on Vlan10/20/99 and **HQ-PC01 keeps browsing**; CORE1 preempts back to 105 | ✅ |
+| — | Public web service via NAT | INTERNET-PC → `http://203.0.113.2` | loads through static port-forwarding | ✅ |
+
+**Every requirement in docs/00 is demonstrated on the built network.**
+
+### What remains untested
+
+| Item | Why |
+|---|---|
+| **A8** port security violation | time ran out; needs a second MAC on a secured port (a cable move in the GUI) |
+| **A9** VLAN 998 parking | time ran out; designed in docs/08 §8.2 |
+| **F2b** re-run F2 against SRV-NET | F2 as written pinged SRV-APP, which is single-homed to HQ-CORE1, so it measured the fault's length rather than convergence |
+| **V3b** with a PC-to-server unicast | superseded — V3b was in fact run with real PC traffic (172.16.1.6 → 172.16.0.132) once DHCP existed |
+| `login local` on `line con 0` | deliberately skipped: the console is how the MCP bridge reaches every device, so an error there would lock out all twelve at once. Recorded rather than hidden |
+| Teleworker remote-access VPN | out of scope by D-23 — designed on paper, not built |
