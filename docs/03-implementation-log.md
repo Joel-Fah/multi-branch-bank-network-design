@@ -187,6 +187,15 @@ to bite, kept at the top so they are easy to find during a build.
 - **"No NAT translations" proves nothing on its own.** Always show that
   NAT *is* working for other traffic in the same table, or the absence of
   entries could just mean NAT is misconfigured.
+- **ALWAYS start a pt_cli batch with `enable`.** This cost three separate
+  wasted batches in the ACL/NAT layer alone (HQ-R2 NAT, both cores'
+  MGMT-ONLY). The console drops back to user mode on its own between
+  calls, and every config line then fails while some still report `[ok]`.
+- **A deny-everything-else ACL on an interface carrying HSRP will kill
+  HSRP** unless a permit covers it. HSRP hellos go to 224.0.0.102, so a
+  `deny <subnet> <internal>` does NOT catch them, but the implicit deny
+  at the end will. The symptom (two routers both Active) looks nothing
+  like an ACL problem.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -2853,3 +2862,82 @@ public site arriving through static NAT.
 default gateway is the DMZ HSRP virtual IP `.177`, held by HQ-R1, so a
 session entering via HQ-R2 leaves via HQ-R1 and the translation does not
 match. That is D-27, written down before it was built and now observed.
+
+### DMZ-IN on HQ-R1 and HQ-R2 — order is the whole design
+
+```
+ip access-list extended DMZ-IN
+ permit tcp host 172.16.0.180 eq 80  172.16.0.0 0.0.3.255
+ permit tcp host 172.16.0.180 eq 443 172.16.0.0 0.0.3.255
+ deny   ip   172.16.0.176 0.0.0.7    172.16.0.0 0.0.3.255
+ permit ip   172.16.0.176 0.0.0.7    any
+!
+interface GigabitEthernet0/2
+ ip access-group DMZ-IN in
+```
+
+Counters on HQ-R1 after testing:
+
+```
+permit tcp host .180 eq www 172.16.0.0 0.0.3.255   (3 match(es))
+deny   ip 172.16.0.176 0.0.0.7 172.16.0.0 0.0.3.255 (6 match(es))
+permit ip 172.16.0.176 0.0.0.7 any                 (15 match(es))
+```
+
+**Six denies for exactly the six blocked pings** (3 to .133, 3 to .146).
+
+**Why HSRP survives, and why it is rule 4 that saves it.** HSRP hellos
+between HQ-R1 and HQ-R2 arrive on G0/2 sourced from 172.16.0.178/.179 —
+both inside the DMZ block 172.16.0.176/29 — so they are caught by this ACL
+like any other DMZ traffic. They are **not** stopped by the `deny`, because
+their destination is `224.0.0.102`, which is not inside 172.16.0.0/22. They
+fall through to rule 4 (`permit ip <DMZ> any`) and pass. Verified after
+applying to each router: group 30 still shows HQ-R1 Active / HQ-R2 Standby.
+
+Had rule 4 been omitted — a tempting "tighten it up" edit — the implicit
+`deny ip any any` would have killed HSRP on the DMZ pair, and the symptom
+(both routers claiming Active) would have looked nothing like an ACL fault.
+
+### A7 and the expected side-effects
+
+| Check | Result |
+|---|---|
+| A7: SRV-WEB → 172.16.0.133 | **0/3**, unreachable from 172.16.0.178 ✅ |
+| A7: SRV-WEB → 172.16.0.146 | **0/3** ✅ |
+| N1 still passes (INTERNET-PC → 203.0.113.2) | loads ✅ |
+| Internal browse of www.bank.internal | loads ✅ (rule 1 permits the replies) |
+| HSRP group 30 | HQ-R1 Active / HQ-R2 Standby ✅ |
+
+**Expected and not a failure:** an internal user pinging `172.16.0.180` now
+times out. The DMZ's *replies* to 172.16.0.0/22 are denied by rule 3 — only
+its HTTP/HTTPS replies are allowed back. Browsing the site still works,
+which is the whole point: the web service is reachable, the host is not.
+
+### MGMT-ONLY on the twelve
+
+```
+ip access-list standard MGMT-ONLY
+ permit 172.16.0.144 0.0.0.15
+!
+line vty 0 4     ! and 5 15 on the switches
+ access-class MGMT-ONLY in
+```
+
+**Proven both ways**, which matters — "refused" alone could simply mean the
+service is broken:
+
+| From | telnet 172.16.0.148 (HQ-ACC1) |
+|---|---|
+| HQ-PC01 (user VLAN) | `% Connection refused by remote host` |
+| HQ-ADMIN (172.16.0.151, management) | `Open` — accepted, then closed as no VTY password exists yet |
+
+That is **A5's mechanism** demonstrated ahead of the hardening layer. The
+refusal happens *before* any password is requested, which is the defence in
+depth docs/08 §4.2 describes: a stolen password is useless from the wrong
+subnet.
+
+`access-class` is the VTY-specific form — `ip access-group` filters traffic
+*through* an interface, `access-class` filters connections *to the device*.
+
+Applied to the twelve we administer. HQ-DMZ-SW has no IP (D-13) so has no
+VTY to protect; ISP-A and ISP-B are not ours.
