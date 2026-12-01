@@ -215,6 +215,17 @@ to bite, kept at the top so they are easy to find during a build.
   lines are allocated lowest-free-first, so an unprotected `5 15` is
   reachable by anyone who first occupies `0 4`. Always verify with
   `show running-config | begin line vty` and read **both** blocks.
+- **IPsec security associations can expire (3600 s) and NOT renegotiate.**
+  Phase 1 still reads `QM_IDLE / ACTIVE` while phase 2 is empty
+  (`current outbound spi: 0x0(0)`, no esp sas), so the router believes it
+  has a working channel and traffic does **not** trigger a rebuild.
+- **Packet Tracer has no `clear crypto` command of any form** — not
+  `sa`, `isakmp`, `ipsec sa` or `session`. The caret falls on `crypto`
+  itself. Recovery needs the crypto map re-applied to the interface, and
+  that drops every tunnel on that router momentarily.
+- **Bouncing a tunnel interface does not clear a stale phase-1 SA.**
+  `shutdown`/`no shutdown` on the Tunnel restarts GRE but leaves IPsec
+  exactly as it was.
 - **PT rejects the `| include` pipe on some show commands.** It works on
   `show running-config`, but **`show vtp status | include ...` and
   `show startup-config | include ...` both fail** with "% Invalid input
@@ -3266,3 +3277,91 @@ Worth stating for the report: DLA-PC01 never talks to HQ-PC01. Both talk
 to SRV-MAIL — SMTP (TCP 25) to hand a message over, POP3 (TCP 110) to
 collect. That is why one rule pair, to one host, covers the whole bank's
 email.
+
+## 2026-12-01 — ⚠ IPsec security associations expired and did not renegotiate
+
+Found while collecting evidence for the report, not caused by any change
+we made that day.
+
+### Symptom
+
+HQ-R1 had lost **both** tunnel adjacencies; only its neighbour over the
+core link remained. The tunnels were `up/up`, the configuration was
+unchanged, and phase 1 looked perfectly healthy on both ends:
+
+```
+HQ-R1# show crypto isakmp sa
+203.0.113.14    203.0.113.2     QM_IDLE   1035  ACTIVE
+203.0.113.10    203.0.113.2     QM_IDLE   1037  ACTIVE
+```
+
+### Root cause
+
+Phase 1 was fine; **phase 2 had expired and not been rebuilt**:
+
+```
+HQ-R1# show crypto ipsec sa
+   current outbound spi: 0x0(0)
+     inbound esp sas:      <- empty
+     outbound esp sas:     <- empty
+```
+
+The IPsec SA lifetime is 3600 seconds. The session had run about that
+long. Both ends agreed the SA was gone, and DLA-R1 showed the asymmetry
+plainly:
+
+| DLA-R1 peer | Phase-2 SAs |
+|---|---|
+| 203.0.113.2 (HQ-R1) | empty, `spi 0x0(0)` |
+| 203.0.113.6 (HQ-R2) | **ACTIVE**, remaining lifetime 1797 s |
+
+So the HQ-R2 pair renegotiated on expiry and the HQ-R1 pair did not. Same
+configuration, same lifetime, different outcome — which is why we record
+this as simulator behaviour rather than a configuration error.
+
+### Why it is hard to recover
+
+**Traffic does not trigger a rebuild.** Normally the first interesting
+packet starts a new quick-mode negotiation. Here it does not, because the
+routers still believe they have a usable phase-1 channel. Pinging across
+the tunnel returned 0/5 repeatedly.
+
+**Packet Tracer has no `clear crypto` command at all.** Tested on both
+ends, in four forms:
+
+```
+clear crypto sa          % Invalid input detected at '^' marker.
+clear crypto isakmp      % Invalid input detected
+clear crypto ipsec sa    % Invalid input detected
+clear crypto session     % Invalid input detected
+```
+
+The caret points at `crypto` itself, so the keyword does not exist under
+`clear`. On real IOS, `clear crypto sa` is the one-line fix.
+
+**Bouncing the tunnel interfaces does not help either.** `shutdown` /
+`no shutdown` on Tunnel1 and Tunnel2 restarts the GRE tunnels but leaves
+the stale phase-1 association in place, so phase 2 still does not rebuild.
+Verified: still 0/5 afterwards.
+
+### The remaining fix
+
+Re-applying the crypto map to the outside interface:
+
+```
+interface GigabitEthernet0/0
+ no crypto map BANK-MAP
+ crypto map BANK-MAP
+```
+
+Note this drops **every** tunnel on that router for the moment it takes,
+so it must be done one router at a time and never on both HQ routers at
+once.
+
+### What saved us
+
+**Nothing stopped working.** Douala and Bafoussam kept reaching HQ through
+their HQ-R2 tunnels the entire time — the application loaded, and the S5
+email test ran over exactly that path. This is the third time in the
+project that the redundancy absorbed a failure we did not plan, and the
+only one where the failure was in the security layer itself.

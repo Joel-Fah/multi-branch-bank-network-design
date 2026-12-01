@@ -557,6 +557,76 @@ We originally chose a 3650 for the core and changed to the 3560 because
 the 3650 in Packet Tracer needs a power supply added by hand before it
 will switch on at all — a simulator quirk with no educational value.
 
+### Why the web server is connected separately
+
+Looking at Figure 1, four servers hang off the core switches and one —
+SRV-WEB — sits on its own little switch between the two edge routers.
+That is deliberate, and it is probably the single most important security
+decision in the design.
+
+**The idea: a DMZ.** A DMZ (demilitarized zone) is a network for servers
+that **strangers must be able to reach**. The public website is the only
+thing in our bank that the whole internet is invited to talk to. That also
+makes it the most likely thing to be broken into: it is the one service we
+cannot hide behind a firewall rule saying "staff only".
+
+**So we assume it will be compromised one day, and plan for that.** The
+question stops being "how do we keep attackers out of the web server?" and
+becomes "when someone owns the web server, what can they reach next?" If
+SRV-WEB sat in VLAN 20 with the application and database servers, the
+answer would be: everything, immediately, because they would already be
+inside the servers subnet with no router between them and the database.
+
+**What the separation buys us.**
+
+- **The most exposed server is not on the internal network at all.** It
+  lives in 172.16.0.176/29, its own subnet on its own switch.
+- **Internet traffic never enters the core.** A visitor's packet goes
+  ISP → edge router → DMZ switch → SRV-WEB and back. It never touches
+  HQ-CORE1, HQ-CORE2, or any VLAN where staff or servers live.
+- **The way back in is a one-way door.** The DMZ-IN access list on each
+  edge router lets the web server's *replies* reach staff browsers, and
+  lets the DMZ reach the internet, but **denies DMZ-to-internal** for
+  everything else. A compromised web server can answer requests and talk
+  outward; it cannot start a conversation with the database.
+
+**Evidence (test A7).** From SRV-WEB we tried to reach the database server
+and a core switch's management address. Both failed, and the access list's
+deny counter incremented by exactly the number of attempts. The web server
+is contained, and we measured it rather than assuming it.
+
+**No management address on the DMZ switch.** HQ-DMZ-SW has no IP address
+at all. It cannot be logged into over the network, because there is
+nothing to log in to — it is configured through its console port only. An
+attacker who owns SRV-WEB cannot attack the switch it is plugged into.
+Section 17 notes the cost of this: that switch's logs stay local, which is
+unfortunate for the one device in the most exposed zone.
+
+**Why it connects to both edge routers.** The DMZ switch links to HQ-R1
+*and* HQ-R2, which share the DMZ gateway 172.16.0.177 using HSRP group 30
+— the same technique as the user VLANs, applied here. If HQ-R1 or its
+internet link fails, HQ-R2 takes over the gateway in under three seconds
+(test H7), and the website stays up.
+
+**And that is where the asymmetric address translation comes from.** Both
+edge routers publish SRV-WEB, on 203.0.113.2 and 203.0.113.6. But the web
+server has only **one** default gateway, held by whichever router is HSRP
+active. A session arriving on HQ-R2 therefore leaves through HQ-R1, the
+translation does not match, and it fails. So we publish only 203.0.113.2
+as the website address; 203.0.113.6 becomes the working address precisely
+when HQ-R1 fails and HQ-R2 inherits the gateway. The redundancy is real,
+but it is failover redundancy, not load sharing — and we say so rather
+than claiming both addresses work at once.
+
+**The weakness we accepted.** The DMZ switch itself is a single point of
+failure: one switch, no second path. If it fails, the public website is
+offline, even though both routers are fine. We accepted this because the
+DMZ holds one server and the alternative — a second DMZ switch with
+redundant links — would cost a switch and add spanning-tree complexity to
+protect a single web server. In a bank where the website took
+transactions rather than showing information, that trade would go the
+other way.
+
 ## 12. The techniques
 
 Each technique below is described the same way: **what** it is, **why** we
@@ -1610,6 +1680,54 @@ HQ-R1 fails and HQ-R2 takes over the DMZ gateway.
 **Lesson.** Asymmetric routing breaks address translation. This was
 predicted during the design and then confirmed, which is the most
 satisfying kind of result.
+
+### The encrypted tunnels stopped, with nothing in the configuration wrong
+
+**Problem.** Late in the project, both tunnels on one HQ router stopped
+carrying traffic. The configuration was unchanged and the tunnels showed
+as up.
+
+**How we found it.** The routing protocol had lost its neighbours over
+those two tunnels, while the other HQ router's tunnels were fine.
+
+**The cause.** IPsec negotiates in two phases, and they have separate
+lifetimes. Phase 1 — the management channel — still looked perfectly
+healthy. Phase 2, the keys that actually protect data, had reached the end
+of its one-hour lifetime and had **not** been renegotiated:
+
+```
+current outbound spi: 0x0(0)
+  inbound esp sas:      (empty)
+  outbound esp sas:     (empty)
+```
+
+The same lifetime expired on the other HQ router's tunnels at the same
+time and *those* rebuilt themselves normally. Same configuration, opposite
+outcome, which is why we record this as simulator behaviour rather than a
+mistake in our design.
+
+**Why it was awkward to fix.** Normally the next packet across the tunnel
+triggers a fresh negotiation. It did not here, because both routers still
+believed their phase-1 channel was usable. On real equipment one command,
+`clear crypto sa`, resets it — Packet Tracer has no `clear crypto` command
+of any kind. Restarting the tunnel interfaces did not help either, because
+that leaves the stale phase-1 association untouched. The fix is to
+re-apply the crypto map to the outside interface, which briefly drops
+every tunnel on that router.
+
+**Lesson.** A security association is state, not configuration, and state
+can be wrong while the configuration is right. We had been checking
+`show crypto isakmp sa` as our health check and it said `ACTIVE` the whole
+time — it was the phase-2 view, `show crypto ipsec sa`, that showed the
+empty association list. We now treat climbing `encaps`/`decaps` counters
+as the real evidence that a tunnel is working, not the phase-1 state.
+
+**What saved us.** Nothing actually stopped. Both branches kept reaching
+HQ through their second tunnels to the other edge router for the whole
+period — the application kept loading and the email test ran over exactly
+that path. It is the third time in this project that the redundancy
+absorbed a failure we had not planned, and the only one where the failure
+was inside the security layer itself.
 
 ### Two security controls that were present but incomplete
 
