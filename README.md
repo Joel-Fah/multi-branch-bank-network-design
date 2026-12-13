@@ -121,6 +121,12 @@ We have seen an HQ router report ACTIVE associations with climbing
 counters toward a branch router that had no association at all. **Check
 both ends** before concluding a tunnel is fine.
 
+**Also check SRV-NET's DHCP pools.** Open SRV-NET → Services → DHCP and
+confirm there are exactly three: **HQ-OPS**, **HQ-HR** and **HQ-IT**. If
+the factory **`serverPool`** has reappeared, delete it — Packet Tracer
+recreates it, and it answers for 172.16.0.128 with a gateway of
+`0.0.0.0`, which is the worst possible reply to hand a client.
+
 ## Test evidence
 
 Every test has its expected result written down *before* it was run, and the
