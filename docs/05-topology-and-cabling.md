@@ -315,8 +315,8 @@ than an exception to it.
 | HQ-PC02 | HR-ADMIN | HQ-ACC1 | Fa0/11 | **moved from Fa0/2** |
 | HQ-PC03 | OPERATIONS | HQ-ACC2 | Fa0/1 | stays |
 | HQ-PC04 | IT | HQ-ACC2 | Fa0/16 | **moved from Fa0/2** |
-| HQ-PC05 | HR-ADMIN | HQ-ACC3 | Fa0/11 | **moved from Fa0/1** |
-| HQ-PC06 | IT | HQ-ACC3 | Fa0/16 | **moved from Fa0/2** |
+| HQ-PC05 | OPERATIONS | HQ-ACC3 | Fa0/1 | stays |
+| HQ-PC06 | HR-ADMIN | HQ-ACC3 | Fa0/11 | **moved from Fa0/2** |
 | HQ-ADMIN | *management, VLAN 99* | HQ-ACC1 | Fa0/21 | stays |
 | DLA-PC01 | OPERATIONS | DLA-SW1 | Fa0/1 | stays |
 | DLA-PC02 | HR-ADMIN | DLA-SW1 | Fa0/10 | **moved from Fa0/2** |
@@ -335,15 +335,32 @@ one rule — *this range of ports is this department* — instead of a rule plus
 a list of exceptions.
 
 **Freed ports are shut down**, not left enabled: HQ-ACC1 Fa0/2, HQ-ACC2
-Fa0/2, HQ-ACC3 Fa0/1 and Fa0/2, DLA-SW1 Fa0/2, DLA-SW2 Fa0/2, BAF-SW1 Fa0/2.
-An enabled access port with nothing plugged into it is exactly the open door
-described in section 7 — anyone with physical access gets a VLAN 10 address
-from DHCP. `shutdown` costs nothing and removes it.
+Fa0/2, HQ-ACC3 Fa0/2, DLA-SW1 Fa0/2, DLA-SW2 Fa0/2, BAF-SW1 Fa0/2 — six
+ports. An enabled access port with nothing plugged into it is exactly the
+open door described in section 7: anyone with physical access gets an
+OPERATIONS address from DHCP. `shutdown` costs nothing and removes it.
 
-**One consequence worth noticing:** HQ-ACC3 ends up with no OPERATIONS PC at
-all, because both of its representative machines are now HR-ADMIN and IT. Its
-Fa0/1–10 are still OPERATIONS ports in the plan; they are simply unused and
-shut down in the build.
+**Every HQ access switch keeps one OPERATIONS PC plus one other
+department.** HQ-PC05 therefore stays on HQ-ACC3 Fa0/1 rather than moving,
+and HQ-PC06 becomes HR-ADMIN rather than IT. Without that, HQ-ACC3 would
+have had no VLAN 10 machine and nothing on that switch to test the largest
+department with. The pattern across the site is ACC1 = OPS + HR, ACC2 = OPS
++ IT, ACC3 = OPS + HR.
+
+**New access ports are configured like the existing ones**, not just given
+a VLAN:
+
+```
+switchport mode access
+switchport access vlan <10|11|12>
+spanning-tree portfast
+spanning-tree bpduguard enable
+```
+
+PortFast because a PC port has no business waiting out listening and
+learning, and BPDU guard because a port that should never see a BPDU should
+shut itself down if one arrives — that is the defence against someone
+plugging a switch into a desk port.
 
 ### ISP
 

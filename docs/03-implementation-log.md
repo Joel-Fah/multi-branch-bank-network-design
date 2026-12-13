@@ -295,6 +295,22 @@ to bite, kept at the top so they are easy to find during a build.
   `show startup-config | include ...` and `show crypto ipsec sa |
   include ...` all fail** with "% Invalid input detected". Run those
   unfiltered. (Found 2026-11-30; crypto case 2026-12-01.)
+  **`show vlan brief | include ...` fails too, and `| include` does not
+  accept `|` alternation** between patterns — `include Root ID|Priority`
+  is rejected. One literal pattern, or run it unfiltered. (2026-12-13.)
+- **`switchport trunk allowed vlan add` takes ONE vlan id in PT, not a
+  list.** `add 11,12` is rejected with the caret on the comma; `add 11`
+  then `add 12` as two separate commands works and the result is
+  identical. (Real IOS accepts the list, so this is a simulator limit.)
+  (Found 2026-12-13.)
+- **Never retype `switchport trunk allowed vlan <list>` to add a VLAN.**
+  The bare form *replaces* the list. Our inter-core trunks carried
+  `10,20,99,999` while the access trunks carried `10,99,999`, so one
+  "consistent" explicit list across every trunk would have silently
+  dropped **VLAN 20** from Fa0/23-24 and split the servers VLAN between
+  the cores. Always `add`, and always read back `show interfaces trunk`
+  on **both** ends: the inter-core trunks must still show 20.
+  (Caught at review before it was applied, 2026-12-13.)
 - **PT's startup-config display splits the allowed-VLAN list onto separate
   lines.** A trunk configured as `switchport trunk allowed vlan 10,99,999`
   shows up in the startup-config as three lines — `10`, `99`, `999`. The
