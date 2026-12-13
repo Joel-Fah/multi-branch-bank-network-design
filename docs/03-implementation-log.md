@@ -270,6 +270,17 @@ to bite, kept at the top so they are easy to find during a build.
   on `security-association`. Read the value back from
   `show running-config | include crypto ipsec`, and the effective value
   from the `remaining key lifetime` field of `show crypto ipsec sa`.
+- **The console logs out on its own after the IOS default idle timeout
+  (10 minutes), and a batch sent after a pause then lands in USER mode
+  where every configuration line is silently rejected.** This is *not*
+  our `exec-timeout 5 0`, which docs/08 deliberately puts on the VTY
+  lines only — `line con 0` is verified bare on the cores, so the
+  hardening rule held. It is simply IOS's default. Practical rule:
+  **lead every batch with `enable` and the password**, and if a batch
+  comes back with the prompt as `Device>` rather than `Device#`, assume
+  nothing was applied and verify before retrying. (Hit on HQ-CORE2
+  during stage 2, 2026-12-13: all 30 lines rejected, nothing applied,
+  confirmed with `show ip interface brief` before the retry.)
 - **A reloaded router's console drops to user mode, and queued commands
   are then eaten as password attempts.** Sending
   `["enable","configure terminal", ...]` to a router sitting at
@@ -303,6 +314,18 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **A Server-PT DHCP pool cannot be renamed — and the factory
+  `serverPool` comes back.** There is no rename: a "rename" is create
+  the new pool, then delete the old one, and the order matters. We
+  created `HQ-OPS` (/26) *before* deleting `HQ-USERS` (/25), which left
+  both present for a moment with **overlapping** subnets; nothing was
+  renewing at the time, but a client asking in that window could have
+  matched either. Safer order is delete then create, or do it while no
+  client is renewing. Separately, `serverPool` had been deleted earlier
+  in the project and was present again — delete it whenever it
+  reappears, since a pool with gateway 0.0.0.0 that answers for
+  172.16.0.128 is exactly the wrong answer to hand a client.
+  (2026-12-13.)
 - **The HQ cores use `passive-interface default` with `no
   passive-interface` exceptions — the OPPOSITE style to the branch
   routers**, which use an explicit passive list (D-26). Both are correct;
