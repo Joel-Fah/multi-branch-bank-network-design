@@ -303,6 +303,26 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **The HQ cores use `passive-interface default` with `no
+  passive-interface` exceptions — the OPPOSITE style to the branch
+  routers**, which use an explicit passive list (D-26). Both are correct;
+  they just read differently. Check which style a device uses before
+  adding an interface, and verify the result in `show ip protocols`
+  under `Passive Interface(s)`, not by assuming the style. On the cores,
+  Vlan11 and Vlan12 inherited the default *and* were set explicitly;
+  both appear in the passive list. (2026-12-13.)
+- **A new SVI gets its MAC from PT automatically**, continuing the
+  chassis pattern (HQ-CORE1 `0009.7c39.88xx`, HQ-CORE2 `00d0.bc0a.21xx`).
+  The `mac-address` lines in the saved configs are PT's, not hand-typed —
+  do not invent values when adding an SVI. Verified: Vlan11 and Vlan12
+  received `.8804`/`.8805` and `.2104`/`.2105`, unique on each switch.
+- **An existing OSPF `network` statement can already cover a new
+  subnet.** `network 172.16.0.0 0.0.0.127 area 0` on the cores covers
+  .0–.127, so the new /27s at .64 and .96 were advertised with no new
+  statement — confirmed by `show ip route 172.16.0.64` on HQ-R1 showing
+  it learned via OSPF from 172.16.2.243. Read the existing statements
+  before adding more; a redundant overlapping statement is a future
+  puzzle for no gain.
 - **Never retype `switchport trunk allowed vlan <list>` to add a VLAN.**
   The bare form *replaces* the list. Our inter-core trunks carried
   `10,20,99,999` while the access trunks carried `10,99,999`, so one
