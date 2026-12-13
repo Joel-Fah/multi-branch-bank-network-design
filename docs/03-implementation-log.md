@@ -276,9 +276,16 @@ to bite, kept at the top so they are easy to find during a build.
   our `exec-timeout 5 0`, which docs/08 deliberately puts on the VTY
   lines only — `line con 0` is verified bare on the cores, so the
   hardening rule held. It is simply IOS's default. Practical rule:
-  **lead every batch with `enable` and the password**, and if a batch
-  comes back with the prompt as `Device>` rather than `Device#`, assume
-  nothing was applied and verify before retrying. (Hit on HQ-CORE2
+  **send `["enable", "<password>"]` as its OWN call, confirm the prompt
+  is `Device#`, and only then send the configuration batch.** Putting
+  `enable` at the head of the same batch is not enough: if the session
+  is *already* enabled the password line is consumed as a command (a
+  harmless `% Unknown command`), and if the session has timed out the
+  whole rest of the batch is rejected in user mode. If a batch comes
+  back with the prompt as `Device>` rather than `Device#`, assume
+  nothing was applied and verify before retrying. Hit twice:
+  HQ-CORE2 in stage 2 (30 lines) and again in stage 5 (15 lines),
+  2026-12-13 — nothing applied either time. (Hit on HQ-CORE2
   during stage 2, 2026-12-13: all 30 lines rejected, nothing applied,
   confirmed with `show ip interface brief` before the retry.)
 - **A reloaded router's console drops to user mode, and queued commands
@@ -314,6 +321,23 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **The IPsec phase-1 fault recurred a third time (2026-12-13), on the
+  HQ-R2 ↔ BAF-R1 pair**, during the department build. Same signature as
+  the two before it: branch end `MM_NO_STATE` with conn-id 0, HQ end
+  `MM_KEY_EXCH`, and the tunnel interface showing `Last input never,
+  output never` with 0 packets — so no traffic to retrigger a
+  negotiation the far end will not complete. Reloading **HQ-R2** cleared
+  it; both its adjacencies were back during boot (Douala at 26 s,
+  Bafoussam at 30 s) and HSRP group 30 returned to Standby at 28 s,
+  leaving HQ-R1 Active.
+  **No causal link is claimed to the work in progress.** It appeared
+  during the VLAN/sub-interface stage, in which nothing touching crypto
+  was configured — the changes were LAN-side sub-interfaces, OSPF
+  passive entries and DHCP pools, none of which affect a crypto ACL that
+  matches GRE between two public addresses. The honest statement is that
+  it appeared at that time and that we cannot rule out coincidence.
+  Running count of which end was stuck: HQ-R1 once, DLA-R1 once,
+  HQ-R2 twice — still no pattern by router or by role.
 - **A Server-PT DHCP pool cannot be renamed — and the factory
   `serverPool` comes back.** There is no rename: a "rename" is create
   the new pool, then delete the old one, and the order matters. We
