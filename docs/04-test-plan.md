@@ -349,3 +349,60 @@ counter did not move, which is the evidence that nothing left the PC. S5
 is therefore a **Douala ↔ HQ** test, deliberately, and we do not claim it
 as proof for Bafoussam. What is proved for Bafoussam is the rule's
 *presence and placement* (read from both cores), not its exercise.
+
+---
+
+## Department VLANs (D-30) — expectations written 2026-12-13, before running
+
+Every "Expected" below was written **before** the test was run, per the rule
+in docs/09. Results are filled in afterwards in the same row.
+
+| ID | Test | Expected | Result | ✓ |
+|---|---|---|---|---|
+| **D4** | HQ departments get DHCP from the right pool | HQ-PC02/06 in **172.16.0.68–.94** mask /27 gw **.65**; HQ-PC04 in **.100–.126** gw **.97**; all DNS .134. The client never states its department — the server must choose from the **giaddr** the relaying SVI inserts (.66/.67 for VLAN 11, .98/.99 for VLAN 12) | **PASS.** HQ-PC02 **.71**, HQ-PC06 **.70** (HQ-HR), HQ-PC04 **.102** (HQ-IT), all /27, gateways .65/.65/.97, DNS .134. The clients stated nothing; the pool was chosen from giaddr alone | ✅ |
+| **D5** | Douala departments get DHCP | DLA-PC02 in **172.16.1.34–.46** mask /28 gw **.33**; DLA-PC04 in **.50–.62** gw **.49** | **PASS.** DLA-PC02 **172.16.1.34**, DLA-PC04 **172.16.1.50**, mask 255.255.255.240, gateways .33 and .49 | ✅ |
+| **D6** | Bafoussam departments get DHCP | BAF-PC02 in **172.16.1.170–.174** mask /29 gw **.169**; BAF-PC03 in **.178–.182** gw **.177**. These are the 5-address pools — the tightest in the plan | **PASS.** BAF-PC02 **172.16.1.170**, BAF-PC03 **172.16.1.178**, mask 255.255.255.248, gateways .169 and .177 — each the first address of its pool | ✅ |
+| **V5** | Inter-VLAN routing at HQ, same switch | HQ-PC02 (VLAN 11) pings HQ-PC01 (VLAN 10) — **both on HQ-ACC1**. Expect success, and `tracert` to show a **first hop of 172.16.0.66**. ⚠ Not the HSRP VIP .65: a router answers from the **real address of the interface it used**, and the VIP is only what the client *addresses*. Seeing .65 here would mean something unexpected | **PASS.** Ping 3/4 (first lost to ARP), TTL 127 = one router hop. `tracert` hop 1 = **172.16.0.66**, exactly as predicted — the real Vlan11 address, not the VIP | ✅ |
+| **V6** | Inter-VLAN routing at a branch | DLA-PC02 (VLAN 11) pings DLA-PC01 (VLAN 10), first hop **172.16.1.33** — the HR sub-interface, i.e. the frame went up the single trunk tagged VLAN 11 and came back down tagged VLAN 10. This is router-on-a-stick doing its whole job on one cable | **PASS.** `tracert` hop 1 = **172.16.1.33**, hop 2 = 172.16.1.6. One physical cable carried the frame up tagged VLAN 11 and back down tagged VLAN 10 | ✅ |
+| **H8** | HSRP failover for the new groups | Shut HQ-CORE1 Gi0/1 (the H6 method). Tracking drops its priority 105→95 for **every** group, so HQ-CORE2 becomes Active for groups **10, 11, 12, 20 and 99** — not just the old three. HQ-PC04 (IT) keeps browsing `app.bank.internal` throughout. On restore, CORE1 preempts back on all five | **PASS.** Tracking dropped CORE1 to **95 on all five groups**; HQ-CORE2 became Active for **10, 11, 12, 20 and 99**. HQ-PC04 (VLAN 12) loaded `app.bank.internal` **while the link was down**. On `no shutdown` CORE1 preempted back to 105/Active on all five. ⚠ The first run looked like a failure and was not — see the browser-tool note | ✅ |
+| **A10** | The new Bafoussam ACL lines work | BAF-PC02 (HR) and BAF-PC03 (IT) load `http://app.bank.internal`; the `172.16.1.168 0.0.0.7` and `172.16.1.176 0.0.0.7` permits increment on whichever core the traffic reaches. Without these lines the old `172.16.1.128 0.0.0.31` would not have covered them | **PASS.** Both loaded the page, and on HQ-CORE2 `172.16.1.168 0.0.0.7 ... eq www` reached **4 matches** and `172.16.1.176 0.0.0.7 ... eq www` **3 matches** — the new lines carrying their own traffic | ✅ |
+| **A11** | The new departments are still filtered | BAF-PC02 and BAF-PC03 ping 172.16.0.132 → **blocked**. The permits are TCP 80/443 only, so ICMP falls to the final deny exactly as it does for every other user subnet | **PASS.** BAF-PC03 → 172.16.0.132: 100% loss, refused by **both** 172.16.2.2 (CORE1) and 172.16.2.6 (CORE2), and `deny ip any any` incremented. Browser works, ping does not — the rule is selective, not the link broken | ✅ |
+| **N4** | Internet from the new departments | BAF-PC03 and DLA-PC04 ping 198.51.100.10 successfully, and `show ip nat translations` on BAF-R1 / DLA-R1 shows their private addresses mapped to the router's public address. This is the test that catches a missing `ip nat inside` on a new sub-interface | **PASS.** Both reached 198.51.100.10. BAF-R1 shows `172.16.1.178 → 203.0.113.14`, DLA-R1 `172.16.1.50 → 203.0.113.10` | ✅ |
+| **R3** | Regression | S2, S5, A1, A5, N1 all still pass, and all four tunnel adjacencies still FULL | **PARTIAL.** S2 passes (DLA-PC01 → www.bank.internal → 172.16.0.180). S5 sent and collected. A1/A11 pass. **N1 FAILS in this run** — see below | ⚠ |
+
+### ⚠ N1 is failing: the public website does not answer from outside
+
+`http://203.0.113.2` from INTERNET-PC returns nothing within 10 s, on four
+separate attempts. What we checked, and what each rules out:
+
+| Check | Result | Rules out |
+|---|---|---|
+| `ping 203.0.113.2` from INTERNET-PC | 4/4, TTL 254 | The edge being unreachable |
+| `show ip nat translations` on HQ-R1 | `198.51.100.10:1025` and `:1026` → `172.16.0.180:80` | The request not arriving — it **was** translated and forwarded to SRV-WEB |
+| SRV-WEB HTTP service | `HTTP On`, port 80 | The service being off |
+| `show access-lists DMZ-IN` on HQ-R1 | `permit ip 172.16.0.176 0.0.0.7 any` at **2713 matches**, deny not moving | DMZ-IN blocking the reply |
+| HQ-R1 HSRP group 30 | **Active**, G0/2 up, VIP .177 | The asymmetric-NAT case of D-27 |
+| SRV-WEB addressing | 172.16.0.180/29, gateway **172.16.0.177** | A wrong gateway on the server |
+| Internal browse to 172.16.0.180 | HQ-PC02 loads it | SRV-WEB not serving at all |
+| `ping 172.16.0.180` from INTERNET-PC | Unreachable | Nothing — that is N2 behaving correctly |
+
+The request reaches the server and the reply is permitted, but no page
+returns. **We have not found the cause and do not claim one.** Nothing in
+the department work touches the DMZ, NAT or the edge routers, so no causal
+link is claimed — but it cannot be ruled out either, and the last confirmed
+pass of N1 predates this stage.
+
+### ⚠ A reporting trap that nearly cost us a false failure
+
+The browser tool reports failure with *"still shows the page it had
+before"* when the page it fetches is **byte-identical** to the one the
+browser already holds. That is **not** evidence of failure. During H8 it
+made a working network look broken — HQ-PC02 and HQ-PC04 appeared unable to
+reach the application, and we were close to recording a regression. Loading
+a **different** URL in between (`www.bank.internal`, which serves different
+bytes) disambiguates it; after that both PCs loaded the application
+normally, including during the failover.
+
+The other message, *"no answer within 10s"*, does mean no page arrived. The
+two are easy to confuse and mean opposite things.
+
