@@ -189,7 +189,9 @@ permit that lets a Bafoussam department reach a server has to be written
 three times instead of once.
 
 ⚠ **Do not be tempted to summarise the two Bafoussam subnets as
-`172.16.1.168 0.0.0.15`.** It looks like it would cover .168–.183, which is
+`172.16.1.168 0.0.0.15`.** This was in the first draft of the department
+plan and was caught at review before anything was configured; it is written
+up here because the mistake is an easy one to repeat. It looks like it would cover .168–.183, which is
 exactly HR-ADMIN plus IT. It does not. A wildcard of `0.0.0.15` ignores the
 low four bits, so the router matches on 172.16.1.168 **AND** 255.255.255.240
 = 172.16.1.**160**, and the rule actually covers **.160–.175** — which

@@ -301,6 +301,50 @@ of its machines instead of costing one department everything.
 across switches here, so BAF-SW1 is a single point of failure for the whole
 site; that is noted in section 7 and unchanged by this design.
 
+### Which ports the representative PCs actually occupy
+
+The tables above are the **full** build-out: every port a department would
+use if all 110 PCs were placed. Following D-24 we build only a few
+representative PCs per switch, and each one sits on the **first port of its
+department's block** so that the built network is a subset of the plan rather
+than an exception to it.
+
+| PC | Department | Switch | Port | Change |
+|---|---|---|---|---|
+| HQ-PC01 | OPERATIONS | HQ-ACC1 | Fa0/1 | stays |
+| HQ-PC02 | HR-ADMIN | HQ-ACC1 | Fa0/11 | **moved from Fa0/2** |
+| HQ-PC03 | OPERATIONS | HQ-ACC2 | Fa0/1 | stays |
+| HQ-PC04 | IT | HQ-ACC2 | Fa0/16 | **moved from Fa0/2** |
+| HQ-PC05 | HR-ADMIN | HQ-ACC3 | Fa0/11 | **moved from Fa0/1** |
+| HQ-PC06 | IT | HQ-ACC3 | Fa0/16 | **moved from Fa0/2** |
+| HQ-ADMIN | *management, VLAN 99* | HQ-ACC1 | Fa0/21 | stays |
+| DLA-PC01 | OPERATIONS | DLA-SW1 | Fa0/1 | stays |
+| DLA-PC02 | HR-ADMIN | DLA-SW1 | Fa0/10 | **moved from Fa0/2** |
+| DLA-PC03 | OPERATIONS | DLA-SW2 | Fa0/1 | stays |
+| DLA-PC04 | IT | DLA-SW2 | Fa0/13 | **moved from Fa0/2** |
+| BAF-PC01 | OPERATIONS | BAF-SW1 | Fa0/1 | stays |
+| BAF-PC02 | HR-ADMIN | BAF-SW1 | Fa0/15 | **moved from Fa0/2** |
+| BAF-PC03 | IT | BAF-SW1 | Fa0/18 | **new PC** |
+
+**Why move the cables at all?** Because a PC's department is decided by the
+port it is plugged into. Leaving HQ-PC02 on Fa0/2 and making that one port
+VLAN 11 would work, but it would mean the port plan no longer described the
+switch: Fa0/2 would be an HR port inside a block of OPERATIONS ports, and the
+next person configuring Fa0/3 would have to know that. Moving the cable keeps
+one rule — *this range of ports is this department* — instead of a rule plus
+a list of exceptions.
+
+**Freed ports are shut down**, not left enabled: HQ-ACC1 Fa0/2, HQ-ACC2
+Fa0/2, HQ-ACC3 Fa0/1 and Fa0/2, DLA-SW1 Fa0/2, DLA-SW2 Fa0/2, BAF-SW1 Fa0/2.
+An enabled access port with nothing plugged into it is exactly the open door
+described in section 7 — anyone with physical access gets a VLAN 10 address
+from DHCP. `shutdown` costs nothing and removes it.
+
+**One consequence worth noticing:** HQ-ACC3 ends up with no OPERATIONS PC at
+all, because both of its representative machines are now HR-ADMIN and IT. Its
+Fa0/1–10 are still OPERATIONS ports in the plan; they are simply unused and
+shut down in the build.
+
 ### ISP
 
 | Device | Interface | Connects to | Remote interface | Cable | Notes |
