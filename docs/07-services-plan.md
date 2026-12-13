@@ -69,8 +69,17 @@ and hand out a VLAN 20 address to a VLAN 10 PC.
 
 ```
 HQ-CORE1  interface Vlan10  ip helper-address 172.16.0.134
+HQ-CORE1  interface Vlan11  ip helper-address 172.16.0.134
+HQ-CORE1  interface Vlan12  ip helper-address 172.16.0.134
 HQ-CORE2  interface Vlan10  ip helper-address 172.16.0.134
+HQ-CORE2  interface Vlan11  ip helper-address 172.16.0.134
+HQ-CORE2  interface Vlan12  ip helper-address 172.16.0.134
 ```
+
+**Six lines, not two, now that there are three departments.** Every SVI that
+serves PCs needs its own helper address: the relay is a property of the
+interface the broadcast arrives on, not of the switch. A missing helper on
+Vlan11 would not break anything visible until an HR PC rebooted.
 
 Only the HSRP **active** core is forwarding traffic for VLAN 10 at any moment,
 so only it relays DHCP. But the whole point of HSRP is that the standby takes
@@ -82,8 +91,15 @@ hours earlier. Configuring both costs one line and removes a failure that
 would be very hard to diagnose.
 
 (A detail worth knowing: the giaddr the relay inserts is the SVI's **own**
-address, .2 or .3, not the HSRP virtual IP .1. Both are inside
-172.16.0.0/25, so the server picks the HQ-USERS pool either way.)
+address, not the HSRP virtual IP. For OPERATIONS that is .2 or .3 rather than
+.1 — both inside 172.16.0.0/26, so the server picks the HQ-OPS pool either
+way. **This matters more now than it did**, because with three pools the
+server has to tell them apart, and giaddr is the only thing it has to do it
+with. A core relaying a VLAN 11 broadcast inserts .66 or .67, which falls in
+172.16.0.64/27 and selects HQ-HR; VLAN 12 inserts .98 or .99 and selects
+HQ-IT. Get an SVI's address wrong and a PC gets an address from the wrong
+department's pool — which would look like a DHCP fault and actually be an
+addressing one.)
 
 ### The branches use local pools instead
 
@@ -104,18 +120,54 @@ rather than built now.
 
 ## 3. DHCP pools
 
-### HQ-USERS — on SRV-NET (Server-PT)
+### HQ-OPS — on SRV-NET (Server-PT)
 
 | Setting | Value |
 |---|---|
-| Pool name | HQ-USERS |
+| Pool name | HQ-OPS (renamed from HQ-USERS) |
 | Served by | SRV-NET (172.16.0.134) |
-| Network | 172.16.0.0/25, mask 255.255.255.128 |
+| Network | 172.16.0.0/**26**, mask **255.255.255.192** |
 | Start IP address | 172.16.0.6 |
-| Maximum number of users | 121 |
-| Default gateway | 172.16.0.1 (HSRP virtual IP) |
+| Maximum number of users | **57** |
+| Default gateway | 172.16.0.1 (HSRP virtual IP, group 10) |
 | DNS server | 172.16.0.134 |
-| Effective range | 172.16.0.6 – 172.16.0.126 |
+| Effective range | 172.16.0.6 – 172.16.0.62 |
+
+⚠ **Both the mask and the user count change here.** The old pool was a /25
+with 121 users ending at .126; .64–.126 now belong to HR-ADMIN and IT. Leaving
+it at 121 would hand OPERATIONS PCs addresses inside the other two
+departments' subnets — the worst kind of fault, because the PC would appear
+to work until it tried to reach something.
+
+Arithmetic check: 6 + 57 − 1 = 62. ✓
+
+### HQ-HR — on SRV-NET (Server-PT)
+
+| Setting | Value |
+|---|---|
+| Pool name | HQ-HR |
+| Network | 172.16.0.64/27, mask 255.255.255.224 |
+| Start IP address | 172.16.0.68 |
+| Maximum number of users | 27 |
+| Default gateway | 172.16.0.65 (HSRP virtual IP, group 11) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.0.68 – 172.16.0.94 |
+
+Arithmetic check: 68 + 27 − 1 = 94. ✓
+
+### HQ-IT — on SRV-NET (Server-PT)
+
+| Setting | Value |
+|---|---|
+| Pool name | HQ-IT |
+| Network | 172.16.0.96/27, mask 255.255.255.224 |
+| Start IP address | 172.16.0.100 |
+| Maximum number of users | 27 |
+| Default gateway | 172.16.0.97 (HSRP virtual IP, group 12) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.0.100 – 172.16.0.126 |
+
+Arithmetic check: 100 + 27 − 1 = 126. ✓
 
 **Note on how a PT server expresses a pool.** A Cisco router pool is written
 as a whole network with `ip dhcp excluded-address` ranges carved out of it. A
@@ -131,32 +183,83 @@ The gateway handed out is **the HSRP virtual IP, not either core's real
 address**. That is the entire reason the virtual IP exists — the PCs must point
 at an address that survives a core switch failing.
 
-### DLA-USERS — on DLA-R1 (router pool)
+### DLA-OPS — on DLA-R1 (router pool)
 
 | Setting | Value |
 |---|---|
-| Pool name | DLA-USERS |
+| Pool name | DLA-OPS (renamed from DLA-USERS) |
 | Served by | DLA-R1 |
-| Network | 172.16.1.0/26, mask 255.255.255.192 |
+| Network | 172.16.1.0/**27**, mask **255.255.255.224** |
 | Excluded addresses | 172.16.1.1 – 172.16.1.5 |
 | Default gateway | 172.16.1.1 (DLA-R1 G0/1.10) |
 | DNS server | 172.16.0.134 |
-| Effective range | 172.16.1.6 – 172.16.1.62 (57 addresses) |
+| Effective range | 172.16.1.6 – 172.16.1.30 (25 addresses) |
 
-### BAF-USERS — on BAF-R1 (router pool)
+### DLA-HR — on DLA-R1 (router pool)
 
 | Setting | Value |
 |---|---|
-| Pool name | BAF-USERS |
+| Pool name | DLA-HR |
+| Network | 172.16.1.32/28, mask 255.255.255.240 |
+| Excluded addresses | 172.16.1.33 |
+| Default gateway | 172.16.1.33 (DLA-R1 G0/1.11) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.1.34 – 172.16.1.46 (13 addresses) |
+
+### DLA-IT — on DLA-R1 (router pool)
+
+| Setting | Value |
+|---|---|
+| Pool name | DLA-IT |
+| Network | 172.16.1.48/28, mask 255.255.255.240 |
+| Excluded addresses | 172.16.1.49 |
+| Default gateway | 172.16.1.49 (DLA-R1 G0/1.12) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.1.50 – 172.16.1.62 (13 addresses) |
+
+### BAF-OPS — on BAF-R1 (router pool)
+
+| Setting | Value |
+|---|---|
+| Pool name | BAF-OPS (renamed from BAF-USERS) |
 | Served by | BAF-R1 |
-| Network | 172.16.1.128/27, mask 255.255.255.224 |
+| Network | 172.16.1.128/27, mask 255.255.255.224 — **unchanged** |
 | Excluded addresses | 172.16.1.129 – 172.16.1.133 |
 | Default gateway | 172.16.1.129 (BAF-R1 G0/1.10) |
 | DNS server | 172.16.0.134 |
-| Effective range | 172.16.1.134 – 172.16.1.158 (**25 addresses**) |
+| Effective range | 172.16.1.134 – 172.16.1.158 (25 addresses) |
 
-Bafoussam is the tight one — 25 addresses for a switch with 24 access ports.
-See docs/01 section 8.
+### BAF-HR — on BAF-R1 (router pool)
+
+| Setting | Value |
+|---|---|
+| Pool name | BAF-HR |
+| Network | 172.16.1.168/29, mask 255.255.255.248 |
+| Excluded addresses | 172.16.1.169 |
+| Default gateway | 172.16.1.169 (BAF-R1 G0/1.11) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.1.170 – 172.16.1.174 (**5 addresses**) |
+
+### BAF-IT — on BAF-R1 (router pool)
+
+| Setting | Value |
+|---|---|
+| Pool name | BAF-IT |
+| Network | 172.16.1.176/29, mask 255.255.255.248 |
+| Excluded addresses | 172.16.1.177 |
+| Default gateway | 172.16.1.177 (BAF-R1 G0/1.12) |
+| DNS server | 172.16.0.134 |
+| Effective range | 172.16.1.178 – 172.16.1.182 (**5 addresses**) |
+
+Bafoussam's two new pools are the tight ones — 5 addresses each, for 3 PCs
+each. Note that only the **gateway** is excluded in a /29: excluding a
+five-address reserve as we do in the OPERATIONS subnets would leave the pool
+empty. See docs/01 section 8.
+
+**Nine pools now, not three**, and that is itself a cost worth naming. Each
+one is a place a mask or a gateway can be typed wrong, and a wrong gateway in
+a department pool produces PCs that get an address and still cannot reach
+anything. The per-pool arithmetic checks above exist for that reason.
 
 ### Which VLANs deliberately get no DHCP
 

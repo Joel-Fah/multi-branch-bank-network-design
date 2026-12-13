@@ -55,9 +55,23 @@ waste a subnet. Applied consistently:
 
 | VLAN | Gateway | Reserved | DHCP pool starts |
 |---|---|---|---|
-| HQ users 172.16.0.0/25 | .1 (HSRP VIP) | .2, .3 (cores), .4, .5 | .6 |
-| Douala users 172.16.1.0/26 | .1 (router) | .2–.5 | .6 |
-| Bafoussam users 172.16.1.128/27 | .129 (router) | .130–.133 | .134 |
+| HQ OPERATIONS 172.16.0.0/26 | .1 (HSRP VIP) | .2, .3 (cores), .4, .5 | .6 |
+| HQ HR-ADMIN 172.16.0.64/27 | .65 (HSRP VIP) | .66, .67 (cores) | .68 |
+| HQ IT 172.16.0.96/27 | .97 (HSRP VIP) | .98, .99 (cores) | .100 |
+| Douala OPERATIONS 172.16.1.0/27 | .1 (router) | .2–.5 | .6 |
+| Douala HR-ADMIN 172.16.1.32/28 | .33 (router) | — | .34 |
+| Douala IT 172.16.1.48/28 | .49 (router) | — | .50 |
+| Bafoussam OPERATIONS 172.16.1.128/27 | .129 (router) | .130–.133 | .134 |
+| Bafoussam HR-ADMIN 172.16.1.168/29 | .169 (router) | — | .170 |
+| Bafoussam IT 172.16.1.176/29 | .177 (router) | — | .178 |
+
+**The five-address reserve applies only to the OPERATIONS subnets.** In the
+smaller department subnets it would be most of the subnet: a /29 has six
+usable addresses, so a gateway plus a five-address reserve would leave none
+at all. There we reserve the gateway and nothing else, and the HSRP cores at
+HQ. The rule is "reserve what you can afford", not "always five" — and
+writing it down as a blanket rule, as the first draft did, would have been
+wrong the moment a /29 appeared.
 
 ### Does each pool actually hold enough?
 
@@ -65,22 +79,37 @@ The number that matters is not how many PCs exist today, but how many devices
 could physically be plugged in, because every one of them will ask for an
 address.
 
-| Site | Pool | Addresses in pool | Access ports available | Fits? |
-|---|---|---|---|---|
-| HQ | .6–.126 | 121 | 3 switches × 24 = 72 | yes, comfortably |
-| Douala | .6–.62 | 57 | 2 switches × 24 = 48 | yes |
-| Bafoussam | .134–.158 | **25** | 1 switch × 24 = **24** | **yes, by one** |
+Departments now share switches, so the question changes: it is no longer
+"how many ports has this switch" but "how many ports are assigned to **this
+VLAN**". A port belongs to exactly one access VLAN, so the three department
+pools at a site draw on three separate groups of ports, and the right
+comparison is pool size against the ports planned for that department
+(`docs/05-topology-and-cabling.md`) plus room to grow.
 
-Bafoussam is the one to watch. The /27 gives 30 usable addresses, the gateway
-and the reserve take 5, leaving 25 for DHCP — and BAF-SW1 has 24 access ports,
-so in the worst case 24 devices ask for an address at once. 25 ≥ 24, so it
-fits, with exactly one address to spare.
+| Site | Department | Pool | Addresses | PCs today | Fits? |
+|---|---|---|---|---|---|
+| HQ | OPERATIONS | .6–.62 | 57 | 30 | yes, comfortably |
+| HQ | HR-ADMIN | .68–.94 | 27 | 15 | yes |
+| HQ | IT | .100–.126 | 27 | 15 | yes |
+| Douala | OPERATIONS | .6–.30 | 25 | 18 | yes |
+| Douala | HR-ADMIN | .34–.46 | 13 | 6 | yes |
+| Douala | IT | .50–.62 | 13 | 6 | yes |
+| Bafoussam | OPERATIONS | .134–.158 | 25 | 14 | yes |
+| Bafoussam | HR-ADMIN | .170–.174 | **5** | 3 | **yes, by two** |
+| Bafoussam | IT | .178–.182 | **5** | 3 | **yes, by two** |
 
-That is tight, and it is tight *because the /27 was the right size*. Sizing it
-by the 20 PCs we have today (21 addresses needed, /27 gives 30) looked roomy,
-but once the reserve is taken out the margin is almost gone. If Bafoussam ever
-adds a second switch, the subnet has to grow to a /26 — it cannot absorb it.
-Worth saying out loud in the report rather than discovering it later.
+Bafoussam's two new departments are the ones to watch. A /29 gives 6 usable
+addresses, the gateway takes one, and 5 remain for 3 PCs. A fourth PC fits; a
+fifth does not. The subnet is correctly sized by the rule — 3 × 1.2 = 4, plus
+a gateway = 5 — and it is still two machines from full, which is the honest
+way to describe a /29.
+
+Splitting one user VLAN into three has made every pool smaller than the
+single pool it replaced, and that is the real cost of the change. The old
+Bafoussam pool held 25 addresses for every PC at the site; the three
+department pools hold 25, 5 and 5, and an address free in IT is no use to an
+HR machine. Subnetting trades flexibility for separation, and small
+departments pay the most for it.
 
 ## 3. Why the layer-2 switches need a VLAN 99 SVI and a default gateway
 
@@ -135,15 +164,41 @@ four /30s out of the infrastructure block.
 
 ## 5. HQ Yaoundé
 
-### VLAN 10 — Users (172.16.0.0/25)
+### VLAN 10 — OPERATIONS (172.16.0.0/26)
 
 | Device | Interface | VLAN | IP | Mask | Gateway | Notes |
 |---|---|---|---|---|---|---|
-| HSRP virtual | — | 10 | 172.16.0.1 | 255.255.255.128 (/25) | — | VIP, group gateway for all HQ user PCs |
-| HQ-CORE1 | SVI Vlan10 | 10 | 172.16.0.2 | 255.255.255.128 | — | HSRP active (intended) |
-| HQ-CORE2 | SVI Vlan10 | 10 | 172.16.0.3 | 255.255.255.128 | — | HSRP standby |
+| HSRP virtual | — | 10 | 172.16.0.1 | 255.255.255.192 (/26) | — | VIP, group 10, gateway for OPERATIONS PCs |
+| HQ-CORE1 | SVI Vlan10 | 10 | 172.16.0.2 | 255.255.255.192 | — | HSRP active (priority 105) |
+| HQ-CORE2 | SVI Vlan10 | 10 | 172.16.0.3 | 255.255.255.192 | — | HSRP standby (priority 100) |
 | — | — | 10 | 172.16.0.4 – .5 | — | — | reserved for future static devices |
-| HQ PCs | Fa0 | 10 | DHCP 172.16.0.6 – .126 | 255.255.255.128 | 172.16.0.1 | 121 addresses; served by SRV-NET |
+| OPERATIONS PCs | Fa0 | 10 | DHCP 172.16.0.6 – .62 | 255.255.255.192 | 172.16.0.1 | 57 addresses; served by SRV-NET |
+
+⚠ **The mask changed here.** VLAN 10 was a /25 (255.255.255.128) and is now a
+/26 (255.255.255.192). The SVI on *both* cores must be changed, and so must
+the DHCP pool's mask on SRV-NET — a PC handed /25 in a /26 subnet would
+believe .64–.126 were local and never send that traffic to its gateway.
+
+### VLAN 11 — HR-ADMIN (172.16.0.64/27)
+
+| Device | Interface | VLAN | IP | Mask | Gateway | Notes |
+|---|---|---|---|---|---|---|
+| HSRP virtual | — | 11 | 172.16.0.65 | 255.255.255.224 (/27) | — | VIP, group 11 |
+| HQ-CORE1 | SVI Vlan11 | 11 | 172.16.0.66 | 255.255.255.224 | — | HSRP active (priority 105) |
+| HQ-CORE2 | SVI Vlan11 | 11 | 172.16.0.67 | 255.255.255.224 | — | HSRP standby (priority 100) |
+| HR-ADMIN PCs | Fa0 | 11 | DHCP 172.16.0.68 – .94 | 255.255.255.224 | 172.16.0.65 | 27 addresses; served by SRV-NET |
+
+### VLAN 12 — IT (172.16.0.96/27)
+
+| Device | Interface | VLAN | IP | Mask | Gateway | Notes |
+|---|---|---|---|---|---|---|
+| HSRP virtual | — | 12 | 172.16.0.97 | 255.255.255.224 (/27) | — | VIP, group 12 |
+| HQ-CORE1 | SVI Vlan12 | 12 | 172.16.0.98 | 255.255.255.224 | — | HSRP active (priority 105) |
+| HQ-CORE2 | SVI Vlan12 | 12 | 172.16.0.99 | 255.255.255.224 | — | HSRP standby (priority 100) |
+| IT PCs | Fa0 | 12 | DHCP 172.16.0.100 – .126 | 255.255.255.224 | 172.16.0.97 | 27 addresses; served by SRV-NET |
+
+Both new SVIs need `ip helper-address 172.16.0.134`, exactly as Vlan10 does,
+or their DHCP broadcasts never reach SRV-NET in VLAN 20.
 
 ### VLAN 20 — Servers (172.16.0.128/28)
 
@@ -215,12 +270,19 @@ This is the /28 whose arrival pushed the DMZ up to .176.
 | Device | Interface | VLAN | IP | Mask | Gateway | Notes |
 |---|---|---|---|---|---|---|
 | DLA-R1 | G0/0 | — | 203.0.113.10 | 255.255.255.252 (/30) | 203.0.113.9 | towards ISP-A; tunnel source |
-| DLA-R1 | G0/1.10 | 10 | 172.16.1.1 | 255.255.255.192 (/26) | — | subinterface, users gateway (router-on-a-stick) |
+| DLA-R1 | G0/1.10 | 10 | 172.16.1.1 | 255.255.255.224 (/27) | — | subinterface, OPERATIONS gateway (router-on-a-stick) |
+| DLA-R1 | G0/1.11 | 11 | 172.16.1.33 | 255.255.255.240 (/28) | — | subinterface, HR-ADMIN gateway |
+| DLA-R1 | G0/1.12 | 12 | 172.16.1.49 | 255.255.255.240 (/28) | — | subinterface, IT gateway |
 | DLA-R1 | G0/1.99 | 99 | 172.16.1.65 | 255.255.255.248 (/29) | — | subinterface, management gateway |
 | DLA-R1 | G0/1.999 | 999 | — | — | — | native VLAN, no address (see D-11) |
 | DLA-SW1 | SVI Vlan99 | 99 | 172.16.1.66 | 255.255.255.248 | 172.16.1.65 | L2 switch, needs `ip default-gateway` |
 | DLA-SW2 | SVI Vlan99 | 99 | 172.16.1.67 | 255.255.255.248 | 172.16.1.65 | L2 switch, needs `ip default-gateway` |
-| Douala PCs | Fa0 | 10 | DHCP 172.16.1.6 – .62 | 255.255.255.192 | 172.16.1.1 | 57 addresses; pool on DLA-R1 (see D-05) |
+| OPERATIONS PCs | Fa0 | 10 | DHCP 172.16.1.6 – .30 | 255.255.255.224 | 172.16.1.1 | 25 addresses; pool on DLA-R1 (see D-05) |
+| HR-ADMIN PCs | Fa0 | 11 | DHCP 172.16.1.34 – .46 | 255.255.255.240 | 172.16.1.33 | 13 addresses; pool on DLA-R1 |
+| IT PCs | Fa0 | 12 | DHCP 172.16.1.50 – .62 | 255.255.255.240 | 172.16.1.49 | 13 addresses; pool on DLA-R1 |
+
+⚠ **G0/1.10's mask changed** from /26 to /27 here, for the same reason as at
+HQ: OPERATIONS gave up its upper half to the two new departments.
 
 Douala management is 172.16.1.64/29: usable .65–.70, broadcast .71. The /29
 mask must be identical on DLA-R1 G0/1.99 and on both switch SVIs — see docs/01
@@ -233,11 +295,22 @@ section 9 for why a mismatch here is so hard to spot.
 | Device | Interface | VLAN | IP | Mask | Gateway | Notes |
 |---|---|---|---|---|---|---|
 | BAF-R1 | G0/0 | — | 203.0.113.14 | 255.255.255.252 (/30) | 203.0.113.13 | towards ISP-B; tunnel source |
-| BAF-R1 | G0/1.10 | 10 | 172.16.1.129 | 255.255.255.224 (/27) | — | subinterface, users gateway (router-on-a-stick) |
+| BAF-R1 | G0/1.10 | 10 | 172.16.1.129 | 255.255.255.224 (/27) | — | subinterface, OPERATIONS gateway — **mask unchanged** |
 | BAF-R1 | G0/1.99 | 99 | 172.16.1.161 | 255.255.255.248 (/29) | — | subinterface, management gateway |
+| BAF-R1 | G0/1.11 | 11 | 172.16.1.169 | 255.255.255.248 (/29) | — | subinterface, HR-ADMIN gateway |
+| BAF-R1 | G0/1.12 | 12 | 172.16.1.177 | 255.255.255.248 (/29) | — | subinterface, IT gateway |
 | BAF-R1 | G0/1.999 | 999 | — | — | — | native VLAN, no address (see D-11) |
 | BAF-SW1 | SVI Vlan99 | 99 | 172.16.1.162 | 255.255.255.248 | 172.16.1.161 | L2 switch, needs `ip default-gateway` |
-| Bafoussam PCs | Fa0 | 10 | DHCP 172.16.1.134 – .158 | 255.255.255.224 | 172.16.1.129 | **25 addresses for up to 24 ports** — see section 2 |
+| OPERATIONS PCs | Fa0 | 10 | DHCP 172.16.1.134 – .158 | 255.255.255.224 | 172.16.1.129 | 25 addresses; pool on BAF-R1 |
+| HR-ADMIN PCs | Fa0 | 11 | DHCP 172.16.1.170 – .174 | 255.255.255.248 | 172.16.1.169 | **5 addresses** — see section 2 |
+| IT PCs | Fa0 | 12 | DHCP 172.16.1.178 – .182 | 255.255.255.248 | 172.16.1.177 | **5 addresses** — see section 2 |
+
+Note the ordering: Bafoussam's new departments sit **after** management in
+the address space (.168 and .176, with management at .160), not before it.
+That is because OPERATIONS kept its original /27 and the only space left was
+further down the /25. It is the one site where the subnets are not in a tidy
+"users then management" order, and the reason is written up in docs/01
+section 6.
 
 Bafoussam management is 172.16.1.160/29: usable .161–.166, broadcast .167.
 Same rule — the mask must match on BAF-R1 G0/1.99 and on BAF-SW1's SVI.

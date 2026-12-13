@@ -102,13 +102,29 @@ The same VLAN IDs are used at every site.
 
 | VLAN ID | Name | Where it exists | What it is for |
 |---|---|---|---|
-| 10 | USERS | all three sites | staff PCs |
-| 20 | SERVERS | HQ only | internal servers (app, database, network services) |
+| 10 | OPERATIONS | all three sites | the operations department's PCs |
+| 11 | HR-ADMIN | all three sites | the HR and administration department's PCs |
+| 12 | IT | all three sites | the IT department's PCs |
+| 20 | SERVERS | HQ only | internal servers (app, database, network services, mail) |
 | 30 | DMZ | HQ, on HQ-DMZ-SW only | the public web server |
 | 99 | MANAGEMENT | all three sites | switch and router management addresses |
 | 999 | NATIVE-UNUSED | all trunks | native VLAN, deliberately carries nothing |
 
-Reusing the same IDs everywhere means VLAN 10 means "users" no matter which
+**VLANs 10, 11 and 12 are the three departments. VLAN 99 is not a
+department** — it is the network's own management VLAN, holding switch SVIs
+and the administrator workstation, and no ordinary staff PC belongs in it.
+VLAN 20 and VLAN 30 are servers, not people.
+
+**Departments share switches.** We did not give each department its own
+switch; that would need nine access switches instead of six and would waste
+most of their ports. Instead each access switch carries ports in several
+VLANs — the VLAN is a property of the **port**, set with `switchport access
+vlan <id>` — and the uplink trunk carries all of them tagged. Two PCs side by
+side on the same switch can therefore be in different departments and unable
+to reach each other without passing a router. The per-switch allocation is in
+section 5.
+
+Reusing the same IDs everywhere means VLAN 11 means "HR-ADMIN" no matter which
 site I am looking at. The reasoning, and why VLAN 999 exists at all, is in
 D-11 in docs/02-design-decisions.md.
 
@@ -223,15 +239,27 @@ All three Gigabit ports are used on both edge routers — there is no spare.
 |---|---|---|---|---|---|
 | HQ-ACC1 | Gi0/1 | HQ-CORE1 | Fa0/1 | crossover | uplink A, trunk |
 | HQ-ACC1 | Gi0/2 | HQ-CORE2 | Fa0/1 | crossover | uplink B, trunk |
-| HQ-ACC1 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 |
+| HQ-ACC1 | Fa0/1–10 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| HQ-ACC1 | Fa0/11–15 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| HQ-ACC1 | Fa0/16–20 | IT PCs | Fa0 | straight | access **VLAN 12** |
 | HQ-ACC1 | Fa0/21 | HQ-ADMIN | Fa0 | straight | access VLAN 99 — administrator workstation (D-18) |
 | HQ-ACC1 | Fa0/22–24 | — | — | — | spare |
 | HQ-ACC2 | Gi0/1 | HQ-CORE1 | Fa0/2 | crossover | uplink A, trunk |
 | HQ-ACC2 | Gi0/2 | HQ-CORE2 | Fa0/2 | crossover | uplink B, trunk |
-| HQ-ACC2 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 (Fa0/21–24 spare) |
+| HQ-ACC2 | Fa0/1–10 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| HQ-ACC2 | Fa0/11–15 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| HQ-ACC2 | Fa0/16–20 | IT PCs | Fa0 | straight | access **VLAN 12** (Fa0/21–24 spare) |
 | HQ-ACC3 | Gi0/1 | HQ-CORE1 | Fa0/3 | crossover | uplink A, trunk |
 | HQ-ACC3 | Gi0/2 | HQ-CORE2 | Fa0/3 | crossover | uplink B, trunk |
-| HQ-ACC3 | Fa0/1–20 | HQ PCs | Fa0 | straight | access VLAN 10 (Fa0/21–24 spare) |
+| HQ-ACC3 | Fa0/1–10 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| HQ-ACC3 | Fa0/11–15 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| HQ-ACC3 | Fa0/16–20 | IT PCs | Fa0 | straight | access **VLAN 12** (Fa0/21–24 spare) |
+
+**HQ department totals:** OPERATIONS 3 × 10 = **30**, HR-ADMIN 3 × 5 = **15**,
+IT 3 × 5 = **15** — the 60 PCs of the brief, matching the host counts in
+docs/01. Each department is spread across all three access switches rather
+than concentrated on one, so losing a switch costs every department a third
+of its machines instead of costing one department everything.
 
 ### HQ — DMZ
 
@@ -248,8 +276,15 @@ All three Gigabit ports are used on both edge routers — there is no spare.
 | DLA-R1 | G0/0 | ISP-A | G0/1 | crossover | routed, public side |
 | DLA-R1 | G0/1 | DLA-SW1 | Gi0/1 | straight | trunk — router-on-a-stick |
 | DLA-SW1 | Gi0/2 | DLA-SW2 | Gi0/1 | crossover | trunk |
-| DLA-SW1 | Fa0/1–15 | Douala PCs | Fa0 | straight | access VLAN 10 |
-| DLA-SW2 | Fa0/1–15 | Douala PCs | Fa0 | straight | access VLAN 10 |
+| DLA-SW1 | Fa0/1–9 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| DLA-SW1 | Fa0/10–12 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| DLA-SW1 | Fa0/13–15 | IT PCs | Fa0 | straight | access **VLAN 12** |
+| DLA-SW2 | Fa0/1–9 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| DLA-SW2 | Fa0/10–12 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| DLA-SW2 | Fa0/13–15 | IT PCs | Fa0 | straight | access **VLAN 12** |
+
+**Douala department totals:** OPERATIONS 2 × 9 = **18**, HR-ADMIN 2 × 3 =
+**6**, IT 2 × 3 = **6** — 30 PCs, as in the brief.
 
 ### Bafoussam
 
@@ -257,7 +292,14 @@ All three Gigabit ports are used on both edge routers — there is no spare.
 |---|---|---|---|---|---|
 | BAF-R1 | G0/0 | ISP-B | G0/1 | crossover | routed, public side |
 | BAF-R1 | G0/1 | BAF-SW1 | Gi0/1 | straight | trunk — router-on-a-stick |
-| BAF-SW1 | Fa0/1–20 | Bafoussam PCs | Fa0 | straight | access VLAN 10 |
+| BAF-SW1 | Fa0/1–14 | OPERATIONS PCs | Fa0 | straight | access **VLAN 10** |
+| BAF-SW1 | Fa0/15–17 | HR-ADMIN PCs | Fa0 | straight | access **VLAN 11** |
+| BAF-SW1 | Fa0/18–20 | IT PCs | Fa0 | straight | access **VLAN 12** (Fa0/21–24 spare) |
+
+**Bafoussam department totals:** OPERATIONS **14**, HR-ADMIN **3**, IT **3** —
+20 PCs. With only one access switch there is no way to spread a department
+across switches here, so BAF-SW1 is a single point of failure for the whole
+site; that is noted in section 7 and unchanged by this design.
 
 ### ISP
 

@@ -45,15 +45,15 @@ and broadcast addresses are consumed too):
 
 | Subnet | Size |
 |---|---|
-| HQ users (/25) | 128 |
-| Douala users (/26) | 64 |
-| Bafoussam users (/27) | 32 |
-| **Users subtotal** | **224** |
+| HQ departments (/26 + /27 + /27) | 128 |
+| Douala departments (/27 + /28 + /28) | 64 |
+| Bafoussam departments (/27 + /29 + /29) | 48 |
+| **Departments subtotal** | **240** |
 | HQ servers (/28) | 16 |
 | Management × 3 sites | 16 + 8 + 8 = 32 |
-| **Total** | **288** |
+| **Total** | **304** |
 
-288 > 256, so it does not fit. The user VLANs alone already eat 224 of the 256,
+304 > 256, so it does not fit. The department VLANs alone already eat 240 of the 256,
 which leaves only 32 addresses for the servers, all three management subnets,
 the DMZ, the VPN pool, every router-to-router link and every loopback. (And
 that is before the DMZ, the VPN pool and the infrastructure links, so the real
@@ -123,27 +123,42 @@ docs/03-implementation-log.md.
 
 | Subnet | Devices today | Gateway addresses | Reserve | Needed today | Max if every port is used | Prefix chosen | Usable | Spare |
 |---|---|---|---|---|---|---|---|---|
-| HQ users (VLAN 10) | 60 PCs | 3 (HSRP VIP + 2 cores) | 2 | **65** | 3 switches × 24 + 3 = **75** | **/25** | 126 | 51 |
+| HQ OPERATIONS (VLAN 10) | 30 PCs | 3 (HSRP VIP + 2 cores) | 2 | **39** | 3 switches shared, VLAN by port | **/26** | 62 | 23 |
+| HQ HR-ADMIN (VLAN 11) | 15 PCs | 3 (HSRP VIP + 2 cores) | — | **21** | 3 switches shared, VLAN by port | **/27** | 30 | 9 |
+| HQ IT (VLAN 12) | 15 PCs | 3 (HSRP VIP + 2 cores) | — | **21** | 3 switches shared, VLAN by port | **/27** | 30 | 9 |
 | HQ servers (VLAN 20) | 3 servers | 3 (HSRP VIP + 2 cores) | — | **6** | ~11 with more servers | **/28** | 14 | 8 |
 | HQ management (VLAN 99) | 5 switch SVIs | 1 (HSRP VIP) | — | **6** | ~10 with more switches | **/28** | 14 | 8 |
 | HQ DMZ (VLAN 30) | 1 web server | 3 (HSRP VIP + 2 routers) | — | **4** | 6 | **/29** | 6 | 2 |
 | HQ VPN pool | up to 14 teleworkers | — | — | **14** | 14 | **/28** | 14 | 0 |
-| Douala users (VLAN 10) | 30 PCs | 1 (router subif) | 4 | **35** | 2 switches × 24 + 1 = **49** | **/26** | 62 | 13 |
+| Douala OPERATIONS (VLAN 10) | 18 PCs | 1 (router subif) | 4 | **27** | 2 switches shared, VLAN by port | **/27** | 30 | 3 |
+| Douala HR-ADMIN (VLAN 11) | 6 PCs | 1 (router subif) | — | **9** | 2 switches shared, VLAN by port | **/28** | 14 | 5 |
+| Douala IT (VLAN 12) | 6 PCs | 1 (router subif) | — | **9** | 2 switches shared, VLAN by port | **/28** | 14 | 5 |
 | Douala management (VLAN 99) | 2 switch SVIs | 1 (router subif) | — | **3** | 6 | **/29** | 6 | 3 |
-| Bafoussam users (VLAN 10) | 20 PCs | 1 (router subif) | 4 | **25** | 1 switch × 24 + 1 = **25** | **/27** | 30 | 5 |
+| Bafoussam OPERATIONS (VLAN 10) | 14 PCs | 1 (router subif) | 4 | **22** | 1 switch shared, VLAN by port | **/27** | 30 | 8 |
+| Bafoussam HR-ADMIN (VLAN 11) | 3 PCs | 1 (router subif) | — | **5** | 1 switch shared, VLAN by port | **/29** | 6 | 1 |
+| Bafoussam IT (VLAN 12) | 3 PCs | 1 (router subif) | — | **5** | 1 switch shared, VLAN by port | **/29** | 6 | 1 |
 | Bafoussam management (VLAN 99) | 1 switch SVI | 1 (router subif) | — | **2** | 6 | **/29** | 6 | 4 |
 
 ### Where each prefix comes from
 
-- **HQ users → /25.** 60 PCs + 3 HSRP addresses = 63. A /26 gives only 62
-  usable, so it is short by one. This is the classic trap in the whole plan:
-  counting only the PCs would have given a /26 that works fine until the day
-  HSRP is configured and then runs out. So /25.
-- **Douala users → /26.** 30 PCs + 1 gateway = 31. A /27 gives 30 usable, one
-  short. So /26.
-- **Bafoussam users → /27.** 20 PCs + 1 gateway = 21, and a /27 gives 30. It
-  fits — but see the warning in section 8, because the margin is thinner than
-  it looks.
+The counting rule for a department is the same everywhere: **PCs × 1.2,
+rounded up, plus the gateway addresses** — 3 at HQ because HSRP needs a
+virtual address and one per core, 1 at a branch where a single router
+sub-interface is the gateway.
+
+- **HQ OPERATIONS → /26.** 30 × 1.2 = 36, + 3 HSRP = 39. A /27 gives 30
+  usable, short by nine. So /26.
+- **HQ HR-ADMIN and HQ IT → /27 each.** 15 × 1.2 = 18, + 3 = 21. A /28 gives
+  14 usable, short by seven. So /27.
+- **Douala OPERATIONS → /27.** 18 × 1.2 = 22, + 1 = 23. A /28 gives 14, short
+  by nine. So /27.
+- **Douala HR-ADMIN and IT → /28 each.** 6 × 1.2 = 8, + 1 = 9. A /29 gives 6,
+  short by three. So /28.
+- **Bafoussam OPERATIONS → /27.** 14 × 1.2 = 17, + 1 = 18. A /28 gives 14,
+  short by four. So /27 — the same prefix the old single user subnet had.
+- **Bafoussam HR-ADMIN and IT → /29 each.** 3 × 1.2 = 4, + 1 = 5. A /29 gives
+  exactly 6, so it fits with one spare. This is the tightest subnet in the
+  plan and it is deliberate: see section 8.
 - **HQ servers, HQ management → /28.** Both need about 6 addresses now. A /29
   (6 usable) would fit today with zero room to add a single server or switch,
   so /28 for the headroom.
@@ -192,7 +207,9 @@ another /29. Allocating largest-first avoids that hole entirely.
 
 | Subnet | Purpose | VLAN | Range | Usable | Broadcast |
 |---|---|---|---|---|---|
-| 172.16.0.0/25 | Users | 10 | .0 – .127 | .1 – .126 (126) | .127 |
+| 172.16.0.0/26 | OPERATIONS | 10 | .0 – .63 | .1 – .62 (62) | .63 |
+| 172.16.0.64/27 | HR-ADMIN | 11 | .64 – .95 | .65 – .94 (30) | .95 |
+| 172.16.0.96/27 | IT | 12 | .96 – .127 | .97 – .126 (30) | .127 |
 | 172.16.0.128/28 | Servers | 20 | .128 – .143 | .129 – .142 (14) | .143 |
 | 172.16.0.144/28 | Management | 99 | .144 – .159 | .145 – .158 (14) | .159 |
 | 172.16.0.160/28 | VPN pool (teleworkers) | — | .160 – .175 | .161 – .174 (14) | .175 |
@@ -201,21 +218,59 @@ another /29. Allocating largest-first avoids that hole entirely.
 
 No overlaps, no gaps, and 72 addresses still free at the top.
 
+**The three departments subdivide the old user block exactly.** What used to
+be one `172.16.0.0/25` is now /26 + /27 + /27 = 64 + 32 + 32 = **128**, the
+same 128 addresses, ending on the same boundary at .127. Nothing after it
+moved: servers still start at .128. This matters beyond tidiness — it means
+every access list that referred to HQ users as `172.16.0.0 0.0.0.127` still
+covers all three departments and **needs no change at all**.
+
 ### Douala — 172.16.1.0/25
 
 | Subnet | Purpose | VLAN | Range | Usable | Broadcast |
 |---|---|---|---|---|---|
-| 172.16.1.0/26 | Users | 10 | .0 – .63 | .1 – .62 (62) | .63 |
+| 172.16.1.0/27 | OPERATIONS | 10 | .0 – .31 | .1 – .30 (30) | .31 |
+| 172.16.1.32/28 | HR-ADMIN | 11 | .32 – .47 | .33 – .46 (14) | .47 |
+| 172.16.1.48/28 | IT | 12 | .48 – .63 | .49 – .62 (14) | .63 |
 | 172.16.1.64/29 | Management | 99 | .64 – .71 | .65 – .70 (6) | .71 |
 | 172.16.1.72 – .127 | Reserved for growth | — | .72 – .127 | — | — |
+
+Douala subdivides exactly too: /27 + /28 + /28 = 32 + 16 + 16 = **64**, the
+old `172.16.1.0/26`, ending on the same boundary at .63 so management still
+begins at .64. As at HQ, the ACL line `172.16.1.0 0.0.0.63` still covers all
+three departments unchanged.
 
 ### Bafoussam — 172.16.1.128/25
 
 | Subnet | Purpose | VLAN | Range | Usable | Broadcast |
 |---|---|---|---|---|---|
-| 172.16.1.128/27 | Users | 10 | .128 – .159 | .129 – .158 (30) | .159 |
+| 172.16.1.128/27 | OPERATIONS | 10 | .128 – .159 | .129 – .158 (30) | .159 |
 | 172.16.1.160/29 | Management | 99 | .160 – .167 | .161 – .166 (6) | .167 |
-| 172.16.1.168 – .255 | Reserved for growth | — | .168 – .255 | — | — |
+| 172.16.1.168/29 | HR-ADMIN | 11 | .168 – .175 | .169 – .174 (6) | .175 |
+| 172.16.1.176/29 | IT | 12 | .176 – .183 | .177 – .182 (6) | .183 |
+| 172.16.1.184 – .255 | Reserved for growth | — | .184 – .255 | — | — |
+
+**Bafoussam is the interesting one, and it is where the /25 earns its keep.**
+Unlike HQ and Douala, Bafoussam's departments do **not** subdivide its old
+user subnet. Three departments cannot fit inside `172.16.1.128/27`: the
+OPERATIONS department alone needs 18 addresses of the 30, leaving 12 — not
+enough for two more subnets once each loses a network and a broadcast
+address. So OPERATIONS keeps the /27 unchanged and HR-ADMIN and IT are cut
+from the **free space further down the /25**, at .168 and .176, just past the
+management subnet.
+
+That free space exists only because we gave both branches a /25 in section 6,
+even though Bafoussam's original needs fitted a /26. At the time that looked
+like a tidiness decision — "both branches get the same size". It is the
+reason this change was possible without renumbering anything.
+
+**It is not free, though.** Because the two new subnets sit outside
+`172.16.1.128/27`, the access-list line that covered Bafoussam users no
+longer covers Bafoussam. Every rule that permits a Bafoussam department to
+reach a server now needs **two more lines**, one per new subnet — where HQ
+and Douala needed none. That is the price of growing outside the original
+block instead of inside it, and it is a good illustration of why contiguous
+allocation is worth something.
 
 ### Summary of the whole block
 
@@ -306,26 +361,29 @@ would be possible and every router would carry every subnet.
 
 Worth writing down, because it looks fine until you do the subtraction.
 
-Bafoussam users have a **/27**: 30 usable addresses (.129 – .158). That looked
-generous against 20 PCs. But:
+Bafoussam OPERATIONS has a **/27**: 30 usable addresses (.129 – .158),
+against 14 PCs today. That is comfortable. The tight ones now are its two
+new departments:
 
-| | |
-|---|---|
-| Usable addresses in the /27 | 30 |
-| Gateway (.129) | −1 |
-| Reserve (.130 – .133) | −4 |
-| **Left for DHCP (.134 – .158)** | **25** |
-| Devices if every access port on BAF-SW1 is used | **24** |
-| **Spare** | **1** |
+| | HR-ADMIN /29 | IT /29 |
+|---|---|---|
+| Usable addresses | 6 | 6 |
+| Gateway | −1 | −1 |
+| **Left for DHCP** | **5** (.170 – .174) | **5** (.178 – .182) |
+| PCs today | 3 | 3 |
+| **Spare** | **2** | **2** |
 
-It fits — by exactly one address.
+Each fits with two addresses to spare — correct by the sizing rule (3 × 1.2
+= 4, plus the gateway = 5, and a /29 gives 6), and genuinely small. A fourth
+PC in either department still fits; a fifth does not, and the subnet would
+have to grow to a /28. There is room immediately above IT (.184 onwards is
+free), so that growth would not need renumbering — but it would need a new
+ACL line, for the reason given in section 6.
 
-The lesson is that the /27 is *correctly sized*, and it is still tight. Sizing
-on today's 20 PCs made it look roomy; the gateway and the five-address reserve
-ate the margin. **If Bafoussam ever adds a second switch, the subnet cannot
-absorb it and has to grow to a /26.** There is room to do that — .168 onwards
-is free in the Bafoussam block — but it would mean renumbering, so it is better
-known now than discovered later.
+The older warning still stands in a different form: sizing on today's count
+makes a subnet look roomier than it is, because the gateway and the reserve
+come out of the same pool. A /29 with 3 PCs is not "half empty"; it is two
+PCs from full.
 
 ## 9. Correction history
 
@@ -373,15 +431,32 @@ docs/02-design-decisions.md.
 
 | VLAN ID | Name | Site | Subnet | Gateway |
 |---|---|---|---|---|
-| 10 | USERS | HQ | 172.16.0.0/25 | 172.16.0.1 (HSRP VIP) |
+| 10 | OPERATIONS | HQ | 172.16.0.0/26 | 172.16.0.1 (HSRP VIP) |
+| 11 | HR-ADMIN | HQ | 172.16.0.64/27 | 172.16.0.65 (HSRP VIP) |
+| 12 | IT | HQ | 172.16.0.96/27 | 172.16.0.97 (HSRP VIP) |
 | 20 | SERVERS | HQ | 172.16.0.128/28 | 172.16.0.129 (HSRP VIP) |
 | 30 | DMZ | HQ | 172.16.0.176/29 | 172.16.0.177 (HSRP VIP) |
 | 99 | MANAGEMENT | HQ | 172.16.0.144/28 | 172.16.0.145 (HSRP VIP) |
-| 10 | USERS | Douala | 172.16.1.0/26 | 172.16.1.1 (DLA-R1 G0/1.10) |
+| 10 | OPERATIONS | Douala | 172.16.1.0/27 | 172.16.1.1 (DLA-R1 G0/1.10) |
+| 11 | HR-ADMIN | Douala | 172.16.1.32/28 | 172.16.1.33 (DLA-R1 G0/1.11) |
+| 12 | IT | Douala | 172.16.1.48/28 | 172.16.1.49 (DLA-R1 G0/1.12) |
 | 99 | MANAGEMENT | Douala | 172.16.1.64/29 | 172.16.1.65 (DLA-R1 G0/1.99) |
-| 10 | USERS | Bafoussam | 172.16.1.128/27 | 172.16.1.129 (BAF-R1 G0/1.10) |
+| 10 | OPERATIONS | Bafoussam | 172.16.1.128/27 | 172.16.1.129 (BAF-R1 G0/1.10) |
+| 11 | HR-ADMIN | Bafoussam | 172.16.1.168/29 | 172.16.1.169 (BAF-R1 G0/1.11) |
+| 12 | IT | Bafoussam | 172.16.1.176/29 | 172.16.1.177 (BAF-R1 G0/1.12) |
 | 99 | MANAGEMENT | Bafoussam | 172.16.1.160/29 | 172.16.1.161 (BAF-R1 G0/1.99) |
 | 999 | NATIVE-UNUSED | all sites | none | none — carries no traffic by design |
+
+**VLAN 99 is not a department.** It is the network's own management VLAN —
+switch SVIs and the administrator workstation — and no ordinary staff PC is
+ever placed in it. The three departments are VLANs 10, 11 and 12. VLAN 20 is
+servers and VLAN 30 the DMZ, which are not departments either.
+
+**Departments share switches; the VLAN is decided per port.** We did not buy
+a switch per department. Each access switch carries ports in several VLANs,
+assigned with `switchport access vlan <id>`, and the trunk to the core or
+router carries all of them tagged. The per-switch port plan is in
+`docs/05-topology-and-cabling.md`.
 
 ## 11. Per-interface assignments
 

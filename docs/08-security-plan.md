@@ -166,14 +166,39 @@ interface Vlan20
 
 Source blocks and their wildcards, checked against docs/01:
 
-| Source | Block | Wildcard |
-|---|---|---|
-| HQ users | 172.16.0.0/25 | 0.0.0.127 |
-| Douala users | 172.16.1.0/26 | 0.0.0.63 |
-| Bafoussam users | 172.16.1.128/27 | 0.0.0.31 |
-| VPN pool | 172.16.0.160/28 | 0.0.0.15 |
-| Whole bank | 172.16.0.0/22 | 0.0.3.255 |
-| Management | 172.16.0.144/28 | 0.0.0.15 |
+| Source | Block | Wildcard | Covers |
+|---|---|---|---|
+| **HQ, all three departments** | 172.16.0.0/25 | 0.0.0.127 | OPS /26 + HR /27 + IT /27 — unchanged |
+| **Douala, all three departments** | 172.16.1.0/26 | 0.0.0.63 | OPS /27 + HR /28 + IT /28 — unchanged |
+| Bafoussam OPERATIONS | 172.16.1.128/27 | 0.0.0.31 | OPS only |
+| **Bafoussam HR-ADMIN** | 172.16.1.168/29 | **0.0.0.7** | new line needed |
+| **Bafoussam IT** | 172.16.1.176/29 | **0.0.0.7** | new line needed |
+| VPN pool | 172.16.0.160/28 | 0.0.0.15 | unchanged |
+| Whole bank | 172.16.0.0/22 | 0.0.3.255 | unchanged |
+| Management | 172.16.0.144/28 | 0.0.0.15 | unchanged |
+
+**Two of the three sites needed no ACL change at all**, and that is a direct
+payoff from how the departments were cut. At HQ the three new subnets
+together occupy exactly 172.16.0.0–.127, which is what `0.0.0.127` already
+matched; at Douala they occupy exactly .0–.63, which `0.0.0.63` already
+matched. The rules did not need to know the departments exist.
+
+**Bafoussam needed two new lines per rule**, because its HR-ADMIN and IT
+subnets are at .168 and .176 — outside the /27 that `0.0.0.31` matches. Every
+permit that lets a Bafoussam department reach a server has to be written
+three times instead of once.
+
+⚠ **Do not be tempted to summarise the two Bafoussam subnets as
+`172.16.1.168 0.0.0.15`.** It looks like it would cover .168–.183, which is
+exactly HR-ADMIN plus IT. It does not. A wildcard of `0.0.0.15` ignores the
+low four bits, so the router matches on 172.16.1.168 **AND** 255.255.255.240
+= 172.16.1.**160**, and the rule actually covers **.160–.175** — which
+includes the **management subnet** 172.16.1.160/29 and excludes half of IT.
+That single line would quietly grant every Bafoussam switch and router
+management address whatever the rule permits, and still not cover IT. The
+address in a wildcard statement must sit on a boundary of the block size
+implied by the wildcard; 168 is a multiple of 8 but not of 16. Two exact /29
+lines are correct, and that is what we use.
 
 Ports: HTTP 80/tcp, HTTPS 443/tcp, DNS 53/udp, NTP 123/udp, Syslog 514/udp,
 DHCP server 67/udp.
@@ -181,13 +206,16 @@ DHCP server 67/udp.
 ## 2.3 Why this one sits at the destination (the exception)
 
 The textbook says put an extended ACL near the source. Here the sources are
-HQ users, Douala users, Bafoussam users, the VPN pool and the management
-VLAN — five of them, in three sites, arriving by several different paths.
-The destination is **one VLAN**.
+the three HQ departments, the three Douala departments, the three Bafoussam
+departments, the VPN pool and the management VLAN — **eleven** of them, in
+three sites, arriving by several different paths. The destination is **one
+VLAN**.
 
-Writing the rules at the source would mean maintaining the same list in five
-places, keeping them identical, and remembering every one of them the day a
-server changes. Miss one and there is a hole, and nothing tells you.
+Writing the rules at the source would mean maintaining the same list in
+eleven places, keeping them identical, and remembering every one of them the
+day a server changes. Miss one and there is a hole, and nothing tells you.
+The department split made this argument stronger, not weaker: it more than
+doubled the number of sources while leaving the destination a single VLAN.
 
 Placing it on the way **into** VLAN 20 means there is exactly **one doorway**,
 and every packet from every source has to come through it. One list to write,
@@ -858,6 +886,21 @@ the final `deny ip any any`:
 The wildcards are the ones calculated in the subnetting report section 7:
 `0.0.0.127` for the HQ /25, `0.0.0.63` for the Douala /26, `0.0.0.31` for
 the Bafoussam /27.
+
+**After the department split**, the HQ and Douala lines still cover all three
+departments at those sites without change, because the departments subdivide
+those blocks exactly. Bafoussam needs two extra lines per service:
+
+```
+ permit tcp 172.16.1.168 0.0.0.7 host 172.16.0.135 eq 25
+ permit tcp 172.16.1.168 0.0.0.7 host 172.16.0.135 eq 110
+ permit tcp 172.16.1.176 0.0.0.7 host 172.16.0.135 eq 25
+ permit tcp 172.16.1.176 0.0.0.7 host 172.16.0.135 eq 110
+```
+
+and the same pattern for ports 80 and 443 to the application server. See
+section 1.3 for why these must be two `0.0.0.7` lines and not one
+`0.0.0.15`.
 
 ### ⚠ How to add lines above an existing deny
 

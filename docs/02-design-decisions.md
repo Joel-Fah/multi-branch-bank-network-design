@@ -896,12 +896,15 @@ The rule "extended ACL close to the source" exists to stop unwanted traffic
 early so it does not waste bandwidth crossing the network. That is a good
 rule and here it loses to a better one.
 
-We have **five sources** — HQ users, Douala users, Bafoussam users, the VPN
-pool and the management VLAN — in three sites, arriving by different paths.
-We have **one destination VLAN**. Applying at the source means writing the
-same list five times, keeping five copies identical, and remembering every
-one of them whenever a server changes. Miss a copy and there is a hole, and
-nothing announces it.
+We have **eleven sources** — three departments at each of three sites, the
+VPN pool and the management VLAN — in three sites, arriving by different
+paths. We have **one destination VLAN**. Applying at the source means writing
+the same list eleven times, keeping eleven copies identical, and remembering
+every one of them whenever a server changes. Miss a copy and there is a hole,
+and nothing announces it. (It was five sources before D-30 split the user
+VLANs into departments; the split more than doubled the count and left the
+destination a single VLAN, which makes this decision more clearly right than
+it was when we took it.)
 
 Applying it on the way into VLAN 20 gives a **single doorway**. Every packet
 from every source, by every path, has to pass the same list. One list to
@@ -1566,5 +1569,105 @@ fitted without changing a single subnet, mask or DHCP range. This is the
 clearest return on the growth allowance in the whole project — the
 allowance was not decoration, it absorbed a real requirement we had
 missed.
+
+---
+
+## D-30 — Three department VLANs per site, replacing the single user VLAN
+
+**Date:** 2026-12-13. Raised by reviewer feedback: a bank's staff are not one
+undifferentiated group, and a design that puts all of them in one broadcast
+domain with one set of permissions does not reflect how a bank actually
+works.
+
+**Decision.** Replace the single VLAN 10 "USERS" at each site with three
+department VLANs, the same IDs everywhere:
+
+| VLAN | Name | Who |
+|---|---|---|
+| 10 | OPERATIONS | tellers, counter and back-office staff (renamed from USERS) |
+| 11 | HR-ADMIN | human resources and administration |
+| 12 | IT | the IT department |
+
+PC counts: HQ 30 / 15 / 15, Douala 18 / 6 / 6, Bafoussam 14 / 3 / 3 — the
+same 60, 30 and 20 totals as the brief.
+
+**Why three, and why these.** Operations is much the largest group and the
+one that uses the banking application constantly. HR-ADMIN handles personnel
+records, which is exactly the kind of data that should not be reachable from
+a counter PC. IT needs broader access to manage things, and should be
+separable from both. Those are three genuinely different permission profiles,
+which is the test for whether a VLAN is worth creating: *if two groups would
+always get identical rules, they do not need separate VLANs.*
+
+**Why keep VLAN 10 as OPERATIONS rather than renumbering.** The existing PCs,
+DHCP bindings, ACL lines and test results all refer to VLAN 10. Renaming it
+and keeping the ID means the largest department needs no re-cabling and the
+smallest possible change to what already works. The two new VLANs take the
+next free IDs.
+
+**VLAN 99 is not a department** and was not touched. It is the network's own
+management VLAN — switch SVIs and the administrator workstation. Calling it
+"a user group" would be a category error, and it is worth stating explicitly
+because a reader counting VLANs might otherwise think the bank has four
+departments.
+
+**Departments share switches.** A switch per department would need nine
+access switches instead of six and leave most ports idle. Instead the VLAN is
+a property of the **port**: each access switch carries ports in several VLANs
+and its uplink trunk carries all of them tagged. Two PCs side by side can be
+in different departments and unable to reach each other without a router. The
+port plan is in docs/05.
+
+### The subnetting consequence, which is the interesting part
+
+**HQ and Douala cost nothing.** The departments subdivide the old user blocks
+exactly:
+
+- HQ: /26 + /27 + /27 = 64 + 32 + 32 = **128** = the old `172.16.0.0/25`
+- Douala: /27 + /28 + /28 = 32 + 16 + 16 = **64** = the old `172.16.1.0/26`
+
+Both end on the same boundary they used to, so nothing after them moved, and
+**every ACL line that referred to those sites still covers all three
+departments unchanged**. `172.16.0.0 0.0.0.127` matched the old /25 and
+matches the three new subnets, because they occupy the same addresses.
+
+**Bafoussam costs real complexity.** Three departments do not fit in its old
+`172.16.1.128/27`: OPERATIONS alone needs 18 of the 30 usable addresses, and
+what is left cannot be cut into two subnets that each survive losing a
+network and a broadcast address. So OPERATIONS keeps the /27 and the two new
+departments come from the free space further down the /25, at .168 and .176.
+
+That free space exists only because D-04 gave **both** branches a /25 even
+though Bafoussam's needs fitted a /26 — a decision taken for symmetry, which
+turns out to be the reason this change was possible without renumbering
+anything.
+
+The price is paid in the access lists. Because HR-ADMIN and IT sit outside
+`172.16.1.128/27`, every rule permitting a Bafoussam department to reach a
+server needs **two extra lines** where HQ and Douala need none. And they must
+be two exact `0.0.0.7` lines: the tempting single `172.16.1.168 0.0.0.15`
+actually matches .160–.175, which includes the **management subnet** and
+still misses half of IT (docs/08 §1.3).
+
+**The general lesson.** Growing *inside* an existing block is free; growing
+*outside* it costs a rule everywhere that block is named. That is an argument
+for leaving contiguous space when you first allocate, and it is the clearest
+practical reason in this project for why summarisable, contiguous allocation
+is worth the effort.
+
+### Alternatives rejected
+
+- **One VLAN per department per site with different IDs at each site** (10,
+  11, 12 at HQ; 20, 21, 22 at Douala…). Rejected for the same reason as
+  D-11: VLAN IDs are locally significant, and reusing them means VLAN 11
+  means HR-ADMIN everywhere, so every switch configuration reads the same.
+- **Renumbering Bafoussam so its departments are contiguous.** It would give
+  tidier ACLs, but it would change every Bafoussam address, including ones
+  already tested and documented, to save two lines per rule. Not worth it.
+- **Keeping one VLAN and separating departments with ACLs alone.** Hosts in
+  one VLAN reach each other through the switch without passing a router, so
+  an ACL on an SVI would never see that traffic — the same reason test A3
+  passes trivially today (docs/04). Separation that the traffic never meets
+  is not separation.
 
 ---
