@@ -321,6 +321,15 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **A shut access port keeps its VLAN membership, and `show vlan brief`
+  still lists it.** After parking the six freed ports, each still
+  appears under VLAN 10 in `show vlan brief` — that view shows
+  configuration, not operational state. `show interfaces <port> status`
+  is the one that tells the truth: `disabled`. Do not read a port out of
+  `show vlan brief` and conclude it is live. (2026-12-13.)
+- **`show running-config interface <port>` does not exist in PT.** Use
+  `show running-config | begin interface <port>`, which prints from
+  there to the end of the config.
 - **The IPsec phase-1 fault recurred a third time (2026-12-13), on the
   HQ-R2 ↔ BAF-R1 pair**, during the department build. Same signature as
   the two before it: branch end `MM_NO_STATE` with conn-id 0, HQ end
