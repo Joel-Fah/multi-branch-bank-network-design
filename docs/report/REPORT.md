@@ -123,13 +123,19 @@ one as their gateway, so the subnet needs 3 gateway addresses instead of 1.
 
 | Subnet | Devices | With growth | Gateway | Total | Prefix | Usable | Spare |
 |---|---|---|---|---|---|---|---|
-| HQ users | 60 PCs | 72 | 3 | 75 | /25 | 126 | 51 |
+| HQ OPERATIONS (VLAN 10) | 30 PCs | 36 | 3 | 39 | /26 | 62 | 23 |
+| HQ HR-ADMIN (VLAN 11) | 15 PCs | 18 | 3 | 21 | /27 | 30 | 9 |
+| HQ IT (VLAN 12) | 15 PCs | 18 | 3 | 21 | /27 | 30 | 9 |
 | HQ servers | 3 servers | 4 | 3 | 7 | /28 | 14 | 7 |
 | HQ DMZ (demilitarized zone) | 1 web server | 2 | 3 | 5 | /29 | 6 | 1 |
 | HQ management | 5 switches | 6 | 3 | 9 | /28 | 14 | 5 |
-| Douala users | 30 PCs | 36 | 1 | 37 | /26 | 62 | 25 |
+| Douala OPERATIONS | 18 PCs | 22 | 1 | 23 | /27 | 30 | 7 |
+| Douala HR-ADMIN | 6 PCs | 8 | 1 | 9 | /28 | 14 | 5 |
+| Douala IT | 6 PCs | 8 | 1 | 9 | /28 | 14 | 5 |
 | Douala management | 2 switches | 3 | 1 | 4 | /29 | 6 | 2 |
-| Bafoussam users | 20 PCs | 24 | 1 | 25 | /27 | 30 | 5 |
+| Bafoussam OPERATIONS | 14 PCs | 17 | 1 | 18 | /27 | 30 | 12 |
+| Bafoussam HR-ADMIN | 3 PCs | 4 | 1 | 5 | /29 | 6 | 1 |
+| Bafoussam IT | 3 PCs | 4 | 1 | 5 | /29 | 6 | 1 |
 | Bafoussam management | 1 switch | 2 | 1 | 3 | /29 | 6 | 3 |
 | Teleworker VPN pool | 10 users | 12 | 0 | 12 | /28 | 14 | 2 |
 
@@ -190,7 +196,9 @@ address; with HSRP, the first three go to the virtual IP, core 1 and core 2.
 
 | Subnet | Network | Mask | Usable range | Broadcast | Gateway |
 |---|---|---|---|---|---|
-| Users | 172.16.0.0/25 | 255.255.255.128 | .1 – .126 | .127 | .1 (HSRP) |
+| OPERATIONS (VLAN 10) | 172.16.0.0/26 | 255.255.255.192 | .1 – .62 | .63 | .1 (HSRP) |
+| HR-ADMIN (VLAN 11) | 172.16.0.64/27 | 255.255.255.224 | .65 – .94 | .95 | .65 (HSRP) |
+| IT (VLAN 12) | 172.16.0.96/27 | 255.255.255.224 | .97 – .126 | .127 | .97 (HSRP) |
 | Servers | 172.16.0.128/28 | 255.255.255.240 | .129 – .142 | .143 | .129 (HSRP) |
 | Management | 172.16.0.144/28 | 255.255.255.240 | .145 – .158 | .159 | .145 (HSRP) |
 | VPN pool | 172.16.0.160/28 | 255.255.255.240 | .161 – .174 | .175 | none |
@@ -205,7 +213,9 @@ moved to .176.
 
 | Subnet | Network | Mask | Usable range | Broadcast | Gateway |
 |---|---|---|---|---|---|
-| Users | 172.16.1.0/26 | 255.255.255.192 | .1 – .62 | .63 | .1 |
+| OPERATIONS | 172.16.1.0/27 | 255.255.255.224 | .1 – .30 | .31 | .1 |
+| HR-ADMIN | 172.16.1.32/28 | 255.255.255.240 | .33 – .46 | .47 | .33 |
+| IT | 172.16.1.48/28 | 255.255.255.240 | .49 – .62 | .63 | .49 |
 | Management | 172.16.1.64/29 | 255.255.255.248 | .65 – .70 | .71 | .65 |
 | Free | 172.16.1.72 – .127 | | | | |
 
@@ -213,9 +223,44 @@ moved to .176.
 
 | Subnet | Network | Mask | Usable range | Broadcast | Gateway |
 |---|---|---|---|---|---|
-| Users | 172.16.1.128/27 | 255.255.255.224 | .129 – .158 | .159 | .129 |
+| OPERATIONS | 172.16.1.128/27 | 255.255.255.224 | .129 – .158 | .159 | .129 |
 | Management | 172.16.1.160/29 | 255.255.255.248 | .161 – .166 | .167 | .161 |
-| Free | 172.16.1.168 – .255 | | | | |
+| HR-ADMIN | 172.16.1.168/29 | 255.255.255.248 | .169 – .174 | .175 | .169 |
+| IT | 172.16.1.176/29 | 255.255.255.248 | .177 – .182 | .183 | .177 |
+| Free | 172.16.1.184 – .255 | | | | |
+
+**Two sites cost nothing; one cost real complexity.** At HQ the three
+departments are /26 + /27 + /27 = 64 + 32 + 32 = **128** — exactly the
+single /25 they replaced, ending on the same boundary, so the servers
+still start at .128. Douala is the same story: /27 + /28 + /28 = 32 + 16 +
+16 = **64**, exactly its old /26. Nothing after them moved, and **every
+access-list line naming those sites still covers all three departments
+without being touched**.
+
+Bafoussam could not do that. Three departments do not fit in its old /27:
+OPERATIONS alone needs 18 of the 30 usable addresses, and the remainder
+cannot be cut into two subnets that each still survive losing a network
+and a broadcast address. So OPERATIONS kept the /27 and the two new
+departments were taken from the **free space further down the /25**, at
+.168 and .176, past the management subnet.
+
+That free space existed only because we gave **both** branches a /25 in
+the table above, even though Bafoussam's original needs fitted a /26 — a
+decision taken at the time for symmetry. It is the reason this change was
+possible without renumbering anything.
+
+**The bill arrives in the access lists.** Because those two subnets sit
+outside the /27 that the old wildcard matched, every rule permitting a
+Bafoussam department to reach a server needs **two extra lines**, where HQ
+and Douala needed none. Growing *inside* an allocated block is free;
+growing *outside* it costs a rule everywhere that block is named — which
+is the most practical argument for contiguous allocation in the whole
+project.
+
+**And the growth margin paid out again.** The servers subnet was sized for
+3 servers + 20% = 4. When the mail server turned out to be needed it
+became exactly that fourth server, 172.16.0.135, and fitted without
+changing a subnet, a mask or a DHCP range.
 
 Check of rule 1: 176 is a multiple of 8, so the DMZ /29 is valid; 160 is a
 multiple of 16, so the VPN pool /28 is valid.
@@ -269,15 +314,161 @@ is the broadcast. **The full table is in
 `docs/06-interface-addressing.md`.** The capacity check is the part that
 matters here:
 
-| Pool | Range | Addresses | Needed with growth | Fits? |
-|---|---|---|---|---|
-| HQ users | 172.16.0.6 – .126 | 121 | 72 | Yes |
-| Douala users | 172.16.1.6 – .62 | 57 | 36 | Yes |
-| Bafoussam users | 172.16.1.134 – .158 | 25 | 24 | Yes, by one |
+| Site | Department | Pool | Addresses | PCs today | Fits? |
+|---|---|---|---|---|---|
+| HQ | OPERATIONS | .6 – .62 | 57 | 30 | Yes |
+| HQ | HR-ADMIN | .68 – .94 | 27 | 15 | Yes |
+| HQ | IT | .100 – .126 | 27 | 15 | Yes |
+| Douala | OPERATIONS | .6 – .30 | 25 | 18 | Yes |
+| Douala | HR-ADMIN | .34 – .46 | 13 | 6 | Yes |
+| Douala | IT | .50 – .62 | 13 | 6 | Yes |
+| Bafoussam | OPERATIONS | .134 – .158 | 25 | 14 | Yes |
+| Bafoussam | HR-ADMIN | .170 – .174 | **5** | 3 | **Yes, by two** |
+| Bafoussam | IT | .178 – .182 | **5** | 3 | **Yes, by two** |
 
-Bafoussam is the tight one. The /27 looked roomy for 20 PCs, but the
-gateway and the 5-address reserve eat the margin. A second switch there
-would force the subnet up to a /26.
+**The five-address reserve could not stay a blanket rule.** In a /29 a
+gateway plus a five-address reserve leaves the pool empty — six usable
+addresses, all spoken for. So the reserve applies only to the OPERATIONS
+subnets, which are large enough to afford it; the small department subnets
+reserve the gateway and nothing else. The rule became "reserve what you
+can afford", and writing it down as "always five" would have been wrong
+the moment a /29 appeared.
+
+**Nine pools where there were three, and each smaller than the one it
+replaced.** The old Bafoussam pool held 25 addresses for every PC at the
+site; the three department pools hold 25, 5 and 5, and a free address in
+IT is no use to an HR machine. That is the real cost of separation: it
+trades flexibility for isolation, and the smallest departments pay most.
+A /29 with 3 PCs is not "half empty" — it is two machines from full.
+
+**At HQ, the server picks the pool from the relay address, not from the
+client.** A PC says nothing about its department. The core switch relaying
+the DHCP broadcast inserts the address of the interface it arrived on —
+.66 or .67 for VLAN 11, .98 or .99 for VLAN 12 — and the server matches
+that against its pools. Get an SVI's address wrong and a PC is handed the
+wrong department's addressing, which looks like a DHCP fault and is
+actually an addressing one. Test D4 checks exactly this.
+
+## 6b. CIDR, borrowed bits and the number of networks
+
+Section 2 said CIDR lets a mask end at any bit. This section is what that
+actually bought us, in numbers.
+
+### The hierarchy, one borrow at a time
+
+Each step down takes bits from the host part and gives them to the network
+part. Every bit borrowed **doubles** the number of networks and **halves**
+the size of each.
+
+| Prefix | What it is | Bits borrowed from the step above | Networks it yields | Size of each |
+|---|---|---|---|---|
+| 172.16.0.0/12 | The whole RFC 1918 private range (172.16 – 172.31) | — | — | 1,048,576 |
+| 172.16.0.0/16 | The old classful "Class B" view of 172.16 | 4 | 16 | 65,536 |
+| **172.16.0.0/22** | **Our block** | **6** | **64** possible /22s inside the /16 | **1,024** |
+| 172.16.x.0/24 | A site block (HQ, infrastructure, reserve) | 2 | 4 inside our /22 | 256 |
+| 172.16.1.x/25 | A branch block (Douala, Bafoussam) | 1 | 2 inside that /24 | 128 |
+| /26 … /29 | The department and service subnets | 1–4 more | 2–16 each | 64 … 8 |
+
+The bank's whole addressing is six borrows deep and no more. That is the
+practical meaning of "classless": nothing above forced the /22, and
+nothing below forced where we stopped.
+
+### How many subnets a /22 could hold
+
+A /22 is 1,024 addresses. Divided evenly, it yields:
+
+| If every subnet were | Number of subnets | Usable hosts each |
+|---|---|---|
+| /23 | 2 | 510 |
+| /24 | 4 | 254 |
+| /25 | 8 | 126 |
+| /26 | 16 | 62 |
+| /27 | 32 | 30 |
+| /28 | 64 | 14 |
+| /29 | 128 | 6 |
+| /30 | 256 | 2 |
+
+We did not pick one row. We used **seven different prefix lengths at once**
+— /26, /27, /28, /29 and /30 for subnets, plus /32 loopbacks — which is
+the entire point of VLSM.
+
+### The 21 subnets we actually built
+
+| Site | Subnets |
+|---|---|
+| HQ | OPERATIONS /26, HR-ADMIN /27, IT /27, servers /28, management /28, VPN pool /28, DMZ /29 — **7** |
+| Douala | OPERATIONS /27, HR-ADMIN /28, IT /28, management /29 — **4** |
+| Bafoussam | OPERATIONS /27, management /29, HR-ADMIN /29, IT /29 — **4** |
+| Infrastructure | two core links /30, four tunnels /30 — **6** |
+| | **21 subnets**, plus six /32 loopbacks |
+
+### What VLSM saved: 336 against 1,344
+
+Fixed-length subnetting (FLSM) gives every subnet the same mask, and that
+mask has to be big enough for the **largest** one. Our largest is HQ
+OPERATIONS, which needs a /26 — 64 addresses.
+
+| Approach | Arithmetic | Addresses consumed |
+|---|---|---|
+| **FLSM**, every subnet a /26 | 21 × 64 | **1,344** |
+| **VLSM**, each subnet sized to its need | 184 + 72 + 56 + 24 | **336** |
+
+**FLSM does not merely waste space here — it does not fit at all.** 1,344
+is larger than the 1,024 addresses the /22 contains, so a fixed-mask design
+would have needed a bigger block for a bank with 110 computers. The two
+router-to-router links show why: each needs exactly 2 usable addresses, and
+FLSM would hand each of them 64.
+
+### Utilisation, honestly
+
+| | Addresses | Share of the /22 |
+|---|---|---|
+| Assigned to a real device today | ~162 | 16% |
+| Allocated to subnets | 336 | 33% |
+| Free and unallocated | 688 | 67% |
+
+Two-thirds of the block is untouched, including a whole spare /24
+(172.16.3.0/24) for a fourth branch. That is deliberate: the growth
+allowance and the reserve exist precisely so the next change does not
+require renumbering — which is exactly what happened when the mail server
+and then three departments per site arrived.
+
+### The cost of many small subnets
+
+Subnetting is not free, and the bill is paid twice.
+
+**Two addresses per subnet, always.** Every subnet loses its network and
+broadcast address. Across 21 subnets that is **42 addresses** — 4% of the
+block — spent on nothing but structure. The /30 links are the extreme
+case: 4 addresses each, 2 usable, **50% efficiency**. We accept that
+because the alternative is worse: a larger subnet on a link that will only
+ever have two routers on it wastes far more.
+
+**And more places to be wrong.** Each subnet is another mask to type, another
+wildcard to derive, another DHCP pool to get right. Nine DHCP pools where
+there were three; eleven source blocks in the server ACL where there were
+five.
+
+**What it buys.** Smaller broadcast domains, so a broadcast storm in one
+department cannot touch another. Per-zone access control, because a
+department is one clean wildcard and so can be permitted or denied as a
+unit. And troubleshooting by address: 172.16.1.170 says *Bafoussam,
+HR-ADMIN* on sight, with no lookup.
+
+### Why not a /23?
+
+A /23 is 512 addresses and our subnets only total 336, so on a pure count
+it fits. It still fails, because of **rule 3** — each site contiguous.
+
+HQ needs 184 addresses, which must come from a /24 to stay contiguous. The
+two branches need a /25 each, which together are another /24. That is the
+entire /23 used, with **nothing left for the infrastructure** — the six
+/30 links, the tunnels and the loopbacks all live in 172.16.2.0/24, a
+third /24. A /23 cannot hold three /24s.
+
+So the /22 is not generosity. It is the smallest block that holds three
+site blocks plus infrastructure on valid boundaries, and it leaves a
+fourth /24 spare as a consequence rather than as a luxury.
 
 ## 7. Wildcard masks
 
@@ -290,17 +481,47 @@ match" and 1 means "don't care".
 | Prefix | Subnet mask | Wildcard | Used for |
 |---|---|---|---|
 | /22 | 255.255.252.0 | 0.0.3.255 | The whole bank |
-| /25 | 255.255.255.128 | 0.0.0.127 | HQ users |
-| /26 | 255.255.255.192 | 0.0.0.63 | Douala users |
-| /27 | 255.255.255.224 | 0.0.0.31 | Bafoussam users |
-| /28 | 255.255.255.240 | 0.0.0.15 | HQ servers, HQ management, VPN pool |
-| /29 | 255.255.255.248 | 0.0.0.7 | DMZ |
+| /25 | 255.255.255.128 | 0.0.0.127 | All three HQ departments together |
+| /26 | 255.255.255.192 | 0.0.0.63 | HQ OPERATIONS; all three Douala departments together |
+| /27 | 255.255.255.224 | 0.0.0.31 | HQ HR-ADMIN and IT; Douala and Bafoussam OPERATIONS |
+| /28 | 255.255.255.240 | 0.0.0.15 | Douala HR-ADMIN and IT; HQ servers, management, VPN pool |
+| /29 | 255.255.255.248 | 0.0.0.7 | Bafoussam HR-ADMIN and IT; DMZ; branch management |
 
 Example: to allow only Douala's users to reach the banking app, the access
 list names 172.16.1.0 with wildcard 0.0.0.63. That covers .0 to .63,
-exactly the /26 we calculated in section 4. A wrong subnet calculation
-would give a wrong wildcard, and the access list would let in too much or
-too little.
+exactly the block we calculated in section 4 — and it still covers all
+three Douala departments after the split, because together they occupy
+exactly those 64 addresses.
+
+### ⚠ The wildcard trap we caught at review
+
+Bafoussam's HR-ADMIN (172.16.1.168/29) and IT (172.16.1.176/29) are
+adjacent, so one line looked like it could cover both:
+
+```
+172.16.1.168 0.0.0.15      ← wrong
+```
+
+It appears to match .168–.183, exactly the two subnets. **It does not.** A
+wildcard of `0.0.0.15` tells the router to ignore the low four bits, so it
+masks the address down first: 172.16.1.168 AND 255.255.255.240 =
+172.16.1.**160**. The rule actually matches **.160–.175** — which swallows
+the **management subnet** at 172.16.1.160/29 and still misses half of IT.
+One line, and it both grants more than intended and delivers less.
+
+The rule is that the address in a wildcard statement must sit on a
+boundary of the block size the wildcard implies. 168 is a multiple of 8
+but not of 16, so it can anchor a `0.0.0.7` but never a `0.0.0.15`. We use
+two exact lines:
+
+```
+172.16.1.168 0.0.0.7
+172.16.1.176 0.0.0.7
+```
+
+This was in the first draft of the department plan and was caught by
+checking the arithmetic before anything was configured. It is the clearest
+example in the project of why a wildcard is not simply "the range I meant".
 
 ## 8. Verification and lessons learned
 
@@ -484,8 +705,9 @@ transactions, that trade would go the other way.
 
 A VLAN splits one physical switch into several logical ones; devices in
 different VLANs cannot talk without a router even on the same switch. We
-use VLAN 10 users, 20 servers, 30 DMZ, 99 management and 999 unused, with
-the same numbers at every site — VLAN numbers are only locally
+use **VLAN 10 OPERATIONS, 11 HR-ADMIN and 12 IT** — the three departments
+— plus 20 servers, 30 DMZ, 99 management and 999 unused, with the same
+numbers at every site — VLAN numbers are only locally
 significant, so reusing them makes every switch configuration read the
 same way. Access ports carry one VLAN untagged; trunk ports tag each frame
 with its VLAN number, except for one **native VLAN** that travels
@@ -512,6 +734,81 @@ a native VLAN with no ports in it at all, so there is no access port for
 the attack to start from. We created VLAN 999, named it NATIVE-UNUSED, and
 never assigned a port to it.
 
+**VLAN 99 is not a department.** It is the network's own management VLAN,
+holding switch management addresses and the administrator workstation, and
+no ordinary staff PC is ever placed in it. The departments are 10, 11 and
+12; VLAN 20 and VLAN 30 hold servers, not people. A reader counting VLANs
+should not conclude the bank has five departments.
+
+**Departments share switches.** A switch per department would need nine
+access switches instead of six and leave most ports idle. The VLAN is a
+property of the **port**: each access switch carries ports in several
+VLANs and its uplink trunk carries all of them tagged, so two PCs side by
+side can be in different departments and unable to reach each other
+without passing a router.
+
+### 12.1b How 802.1Q actually tags a frame
+
+This is the mechanism underneath everything above, and it is worth seeing
+in the bytes rather than taking on trust.
+
+**The tag is four bytes inserted into the Ethernet header**, after the
+source address and before the type field:
+
+| Field | Size | What it holds |
+|---|---|---|
+| **TPID** | 2 bytes | Always `0x8100`. It is the marker that says "a tag follows" |
+| **TCI** | 2 bytes | 3 bits priority, 1 bit drop-eligible, and **12 bits of VLAN ID** |
+
+Twelve bits is why VLAN numbers run 1–4094: 4,096 values, with 0 and 4095
+reserved. Our VLAN 11 appears as `0x000b` and VLAN 10 as `0x000a`.
+
+⚠ **Packet Tracer labels this field `TCI`, in hex — not "VLAN ID".** The
+first time you look for a decimal "11" you will not find it.
+
+**Access ports versus trunk ports.** An access port belongs to exactly one
+VLAN and sends frames **untagged** — the PC plugged into it neither adds
+nor understands tags, and does not know VLANs exist. A trunk carries many
+VLANs and tags every frame so the far end can tell them apart. One VLAN
+per trunk, the **native VLAN**, is the exception and travels untagged;
+ours is the empty VLAN 999.
+
+**Two commands, easily confused.** On the 3560 multilayer switches a port
+must be told which tagging standard to use before it can be made a trunk:
+
+```
+switchport trunk encapsulation dot1q     ! 3560 only
+switchport mode trunk
+```
+
+The 2960s support only 802.1Q and reject that line — they go straight to
+`switchport mode trunk`. On a **router** the keyword appears again but
+means something different: it is applied per sub-interface and names the
+tag that sub-interface answers to.
+
+```
+interface GigabitEthernet0/1.11
+ encapsulation dot1Q 11
+```
+
+Same word, three contexts: a capability on the 3560, nothing at all on the
+2960, and a tag selector on the router.
+
+![The same frame untagged and tagged](../../screenshots/15-16-untagged-vs-tagged.png)
+
+**Figure 2 — the same frame, one hop apart.** Left: DLA-SW1, inbound from
+DLA-PC02's access port. The header is plain **Ethernet II** — no tag,
+because an access port does not add one. Right: DLA-R1, inbound from the
+trunk one hop later. The header is now **Ethernet 802.1q** with
+**TPID `0x8100`** and **TCI `0x000b`** — VLAN 11.
+
+It is the same frame in both, which the IP header proves: **ID `0x0007`**
+and ICMP **sequence 2** in each. The switch added four bytes and changed
+nothing else — same addresses, same TTL 255, same payload. Note also the
+destination MAC in the left capture: it is **DLA-R1**, not DLA-PC01. The
+PC is sending to its gateway, because it can see from its own mask that
+172.16.1.6 is not on its subnet.
+
 ### 12.2 Inter-VLAN routing
 
 At HQ the 3560s are multilayer switches, so each VLAN gets a Switched
@@ -525,6 +822,64 @@ about untagged frames. Router-on-a-stick is cheaper but all inter-VLAN
 traffic crosses one link twice and the router becomes a single point of
 failure — the wrong trade at HQ with 60 users and a redundancy
 requirement, the right one at a 30-user branch that has one router anyway.
+
+**The two look different on the topology.** At HQ there is no cable you
+can point at and call "the inter-VLAN link" — the routing happens inside
+the core switches, between virtual interfaces, and the only visible cables
+are the access uplinks. At a branch the routing is a single, very visible
+cable from the switch to the router, carrying every VLAN at once. Same
+job, one invisible and one unmissable.
+
+![Both tags on one cable](../../screenshots/17-17b-both-tags-one-cable.png)
+
+**Figure 3 — one cable, two VLANs, opposite directions.** Both captures
+are on the **same link**, DLA-R1 `G0/1` ↔ DLA-SW1 `Gi0/1`, in the same
+exchange. Left: the routed request heading for DLA-PC01, tagged **TCI
+`0x000a`** — VLAN 10. Right: the echo reply coming back for DLA-PC02,
+tagged **TCI `0x000b`** — VLAN 11.
+
+The tag is not a property of the cable or of the direction. It is decided
+by **which VLAN the frame is being delivered into**. That is
+router-on-a-stick in one picture.
+
+**What changed between Figure 2 and Figure 3 is what a router does.** Put
+the trunk capture in Figure 2 beside the left-hand capture here. The IP
+addresses are identical in both — `172.16.1.34 → 172.16.1.6`. Everything
+around them changed:
+
+| | Figure 2, up the trunk | Figure 3, back down |
+|---|---|---|
+| VLAN tag | `0x000b` (11) | **`0x000a`** (10) |
+| TTL | 255 | **254** |
+| Source MAC | DLA-PC02 | **DLA-R1** |
+| Destination MAC | DLA-R1 | **DLA-PC01** |
+| Source / destination IP | .34 → .6 | **unchanged** |
+
+The decremented TTL is the clearest single sign a packet was *routed* and
+not merely switched. Layer 2 is rewritten at every hop; layer 3 is carried
+end to end — and routing never rewrites the addresses, which is precisely
+what makes address translation a separate and visible thing.
+
+*(These two captures come from different runs of the same ping — sequence
+2 in Figure 2, sequence 21 in Figure 3 — so they are not one packet
+followed through. What Figure 3 shows does not depend on that; it is about
+what a router does to any packet it routes.)*
+
+![Two tracerts](../../screenshots/18-19-tracert-pair.png)
+
+**Figure 4 — the first hop names the interface that did the work.** Left:
+DLA-PC02 traces to DLA-PC01. Both PCs are on **the same switch**, a metre
+apart, and the trace still shows a router hop — **172.16.1.33**, the
+HR-ADMIN sub-interface. Right: the same journey at HQ, where routing is
+done by an SVI rather than a sub-interface.
+
+**The HQ result is the interesting one: hop 1 is 172.16.0.66, not
+172.16.0.65.** HQ-PC02's configured gateway *is* `.65` — the HSRP virtual
+address. But a router replies from the **real address of the interface it
+used**; the virtual address is what clients *address*, not what answers.
+Seeing `.65` here would have meant something unexpected was happening. It
+is a small thing that makes the difference between knowing HSRP works and
+knowing *how* it works.
 
 ### 12.3 DHCP and DHCP relay
 
@@ -636,7 +991,7 @@ branch to each HQ edge router.
 
 ![GRE packet before IPsec](../../screenshots/04-gre-without-ipsec-pdu-details-dla-r1.png)
 
-**Figure 2 — GRE alone hides nothing.** This capture was taken **before we
+**Figure 5 — GRE alone hides nothing.** This capture was taken **before we
 added IPsec**, and it is in the report precisely to show what GRE does
 *not* do. Every layer is readable: the outer IP header (203.0.113.6 →
 203.0.113.10, protocol 47 = GRE), the GRE header, the inner IP header
@@ -682,15 +1037,15 @@ plain-IPsec design would have needed an explicit exemption; ours does not.
 
 ![IPsec decryption at DLA-R1](../../screenshots/09-ipsec-esp-decrypts-dla-r1.png)
 
-**Figure 3 — the same tunnel, after IPsec.** This is deliberately the pair
-to Figure 2: same two routers, same direction (HQ-R2 203.0.113.6 → DLA-R1
+**Figure 6 — the same tunnel, after IPsec.** This is deliberately the pair
+to Figure 5: same two routers, same direction (HQ-R2 203.0.113.6 → DLA-R1
 203.0.113.10), same kind of packet — an OSPF hello for 224.0.0.5 — and the
 same tunnel. The only thing that changed is that IPsec is now applied. The
 decision log shows it: step 3 `ESP receives a ESP PDU which requires to be
 authenticated and decrypted`, step 4 `ESP finds a matching SPI for the
 encrypted packet and decrypts it`, then step 7 removes the GRE header and
 steps 11–12 find the OSPF hello inside. Steps 3 and 4 do not exist in
-Figure 2; there the packet arrived and was simply unwrapped, while here
+Figure 5; there the packet arrived and was simply unwrapped, while here
 the router must **decrypt before it can see anything at all**, which is
 only possible because the far end encrypted it. The order is worth
 following — decrypt, then un-GRE, then OSPF — because that is the stack
@@ -817,7 +1172,7 @@ This is the full journey. DLA-PC01 has just been switched on.
 6. **IPsec.** The crypto ACL matches GRE between those two addresses, so
    the whole GRE packet is encrypted with ESP. On the provider's network
    only the two public addresses are visible — everything else is
-   ciphertext. Figure 2 shows what this step prevents.
+   ciphertext. Figure 5 shows what this step prevents.
 7. **Across the ISP.** ISP-A forwards it as an ordinary packet. It cannot
    read the contents and does not need to.
 8. **Decryption at HQ.** HQ-R1 finds the matching security association,
@@ -832,7 +1187,7 @@ This is the full journey. DLA-PC01 has just been switched on.
 
 ![DLA-PC01 browsing the banking application](../../screenshots/08-douala-browser-app.png)
 
-**Figure 4 — every step above, in one window.** DLA-PC01 asked for
+**Figure 7 — every step above, in one window.** DLA-PC01 asked for
 `http://app.bank.internal` by name and the page came back. For that to
 happen all eleven steps had to work. A page that loads is not much to look
 at, but nothing less than the whole chain produces it.
@@ -850,7 +1205,7 @@ Douala's rule incrementing on one core and HQ's on the other.
 
 ![An email sent from Douala and collected at HQ](../../screenshots/14-email-douala-to-hq.png)
 
-**Figure 5 — both halves of the journey.** Left: DLA-PC01 resolves
+**Figure 8 — both halves of the journey.** Left: DLA-PC01 resolves
 `mail.bank.internal` to 172.16.0.135 and reports *"Send Success."* Right:
 HQ-PC01 runs the same lookup, reports *"Receive Mail Success."*, and the
 message appears from `dla.user@bank.internal`. The left window is an SMTP
@@ -863,7 +1218,7 @@ synchronised time, not the default the devices boot with.
 
 | Requirement | How it is met | Evidence |
 |---|---|---|
-| Secure communication between sites | Four GRE-over-IPsec tunnels, AES-256 / SHA / DH group 5, each branch to both HQ routers | **V3b** — `ESP ... decrypts it` for real traffic; Figures 2 and 3 |
+| Secure communication between sites | Four GRE-over-IPsec tunnels, AES-256 / SHA / DH group 5, each branch to both HQ routers | **V3b** — `ESP ... decrypts it` for real traffic; Figures 5 and 6 |
 | Access to the central banking services | All servers in one HQ subnet, reached through the tunnels, filtered per service | **S1** — application loads from all three sites; **S5** — email both ways |
 | Automatic IP addressing | Server pool at HQ via relay; local router pools at branches | **D1–D3** — right range and mask; HQ PCs get the **HSRP virtual IP** |
 | Secure remote connectivity | SSH v2 only, 2048-bit keys, named accounts, Telnet disabled, sessions limited to the management subnet | **A5** — admin in; user refused with no password prompt |
@@ -879,7 +1234,7 @@ the business and the network respectively cannot run without.
 
 ### Secure communication between sites
 
-The honest comparison is Figure 2 against Figure 3 — the same tunnel,
+The honest comparison is Figure 5 against Figure 6 — the same tunnel,
 before and after. Before: outer IP, GRE header, inner IP and the OSPF
 hello, all readable. After: the router cannot reach the hello until ESP
 has decrypted the packet for it.
@@ -902,6 +1257,90 @@ associations renegotiated themselves** with no intervention. A provider
 outage we did not plan tested the design better than one we would have
 designed.
 
+### Demonstrating encryption
+
+"The network is encrypted" is the kind of claim that sounds complete and
+proves nothing. It is worth separating what is actually protected, because
+the bank has **two different kinds of protection doing two different
+jobs**.
+
+**Layer one: protecting access to the devices.** Passwords, SSH instead of
+Telnet, named accounts and the `access-class` restricting management to
+one subnet. This stops someone *operating* the equipment. Figure 12 shows
+the contrast — an administrator logs in, an ordinary user is refused
+before any password is requested — and test A6 shows Telnet dropped while
+SSH succeeds.
+
+![An SSH packet in flight](../../screenshots/22-ssh-packet-encrypted.png)
+
+**Figure 9 — the management session itself is unreadable.** HQ-ADMIN
+(172.16.0.151) to HQ-ACC1 (172.16.0.148), TCP destination port **22**.
+Everything needed to deliver the packet is visible — Ethernet header, IP
+addresses, port numbers — and the SSH section contains only **ENCRYPTED
+DATA**. The username and password that went into this session are in there
+and cannot be read. Had this been Telnet, they would be plain text in this
+same window.
+
+**Layer two: protecting the data itself.** SSH protects *administration*.
+It does nothing for a teller's transaction, an email, or a file crossing
+between sites — that is what IPsec is for, and it applies to **all** user
+traffic between the sites, not just to anything marked sensitive.
+
+The clearest way to show it is to follow one entirely ordinary packet: a
+ping from a Douala PC to an HQ PC. Nothing special, no security feature
+involved, just two computers in a bank.
+
+| Where | What an observer sees | Figure |
+|---|---|---|
+| On the Douala LAN | Everything: source, destination, ICMP type, payload | 2 |
+| Entering DLA-R1 | Still everything — it arrives tagged from the trunk | 10 (left) |
+| Leaving DLA-R1 | **Only `203.0.113.10 → 203.0.113.2`.** GRE has wrapped it, ESP has encrypted it | 10 (left) |
+| At the provider | The outer header and nothing else — "an IPSEC (ESP/AH) message" | 10 (right) |
+| At the HQ router | Decrypted, un-wrapped, original packet reappears | 6 |
+| On the HQ LAN | Everything again, readable | — |
+
+![Encrypted at the router, opaque at the provider](../../screenshots/20-21-encrypted-then-opaque.png)
+
+**Figure 10 — the same packet, before and after it leaves the bank.**
+Left, at **DLA-R1**: the *In* column is the original packet, `172.16.1.6 →
+172.16.0.9`, ICMP type 8, readable, and it arrived carrying a **Dot1q**
+header because it came up the router-on-a-stick trunk from VLAN 10. The
+*Out* column is `203.0.113.10 → 203.0.113.2` and nothing else, on plain
+**Ethernet II** — G0/0 faces the provider and is not a trunk. In between,
+the decision log does the work: steps 4–5 wrap it in GRE, step 7 decides
+"interesting traffic … needs to be encrypted", and step 9 is
+**"ESP encrypts the received packet"**.
+
+Right, at **ISP-A**: the provider's view of that same traffic. A CEF
+lookup, a decremented TTL, and "An IPSEC (ESP/AH) message is sending out".
+**No ICMP. No 172.16 addresses.** The provider can route it and can see
+that two public addresses are talking; it cannot see who inside the bank,
+or about what.
+
+That one frame carries both halves of this project's story: a VLAN tag
+from the department work on the way in, and ESP from the security work on
+the way out.
+
+**The honest limits.** Three things are *not* hidden, by design:
+
+- **The Ethernet and outer IP headers stay readable.** They have to — a
+  router cannot deliver a packet whose destination it cannot read.
+  Encryption hides the contents, not the envelope.
+- **Traffic analysis still works.** An observer learns that 203.0.113.10
+  and 203.0.113.2 exchange traffic, and how much and when. Hiding that is
+  a much harder problem and we have not attempted it.
+- **Traffic inside a site is not encrypted.** A PC talking to a server at
+  the same site never crosses the tunnel and is protected by VLANs and
+  access lists, not by IPsec. That is the normal trade: encrypting every
+  internal frame would cost far more than it is worth on a cable you
+  already control.
+
+**And the contrast that makes it evidence.** Figure 5 is this same tunnel
+**before IPsec was applied**, and every layer is readable — outer header,
+GRE header, inner addresses and the routing protocol inside. Put Figure 5
+and Figure 10 side by side and the difference is the whole of section
+12.9. GRE solved carriage; only IPsec solved secrecy.
+
 ### Redundancy at HQ
 
 This requirement got the most attention, because it is the one with
@@ -922,7 +1361,7 @@ failover below needed both.
 
 ![Continuous ping during the core failure](../../screenshots/05-f2b-hq-admin-continuous-ping-core1-failure.png)
 
-**Figure 6 — six replies lost, then steady (test F2b).** We shut every
+**Figure 11 — six replies lost, then steady (test F2b).** We shut every
 port on HQ-CORE1 while a continuous ping ran from HQ-ADMIN to a server on
 the *other* core. Two independent measurements agree: **6 lost replies**
 (about 6–7 seconds) and the HSRP state change logged at **+7.0 s**. The
@@ -1001,7 +1440,7 @@ firewall would control which sites are reachable and inspect what returns.
 
 ![SSH from the management subnet, and from a user PC](../../screenshots/12-13-ssh-pair.png)
 
-**Figure 7 — the same command, two different answers.** Left: HQ-ADMIN
+**Figure 12 — the same command, two different answers.** Left: HQ-ADMIN
 (172.16.0.151, in the management block) runs `ssh -l admin 172.16.0.148`,
 gets a `Password:` prompt, the warning banner, and the `HQ-ACC1#` prompt;
 `show privilege` returns **level 15**. Right: HQ-PC01, in the user VLAN,
@@ -1014,10 +1453,10 @@ It is not cut off from the network; it is cut off from *managing* it.
 
 ![Douala PC refused when pinging SRV-APP](../../screenshots/10-acl-ping-blocked-douala.png)
 
-**Figure 8 — the same PC, the same server, a different service.**
+**Figure 13 — the same PC, the same server, a different service.**
 DLA-PC01 (172.16.1.7/26, gateway 172.16.1.1 — a branch address from the
 local router pool) pings SRV-APP at 172.16.0.132 and gets four refusals
-and 100% loss. Put this next to Figure 4, where the *same PC* loads the
+and 100% loss. Put this next to Figure 7, where the *same PC* loads the
 application from the *same server*: the ACL permits TCP port 80 from
 Douala and nothing else, so the browser works and ping does not. That is
 the rule being selective rather than the link being broken. **The address
@@ -1030,7 +1469,7 @@ protection silently.
 
 ![ipconfig /all on HQ-PC01](../../screenshots/06-dhcp-ipconfig-hq-pc01.png)
 
-**Figure 9 — four numbers, none of them typed in.** HQ-PC01 received
+**Figure 14 — four numbers, none of them typed in.** HQ-PC01 received
 172.16.0.11 with mask 255.255.255.128, the `/25` from our plan; DHCP and
 DNS server both 172.16.0.134; and default gateway **172.16.0.1**. That
 last one is the point. 172.16.0.1 is not the address of either core switch
@@ -1158,6 +1597,7 @@ only reading the configuration proves it is complete.*
 | **A stateful firewall at the edge** | Our ACLs judge each packet alone and cannot tell a reply from an unsolicited packet — which is why the DMZ rule must permit traffic *from* port 80 back in, a crude approximation of "this is a reply" |
 | **Multi-area OSPF** | One area is correct at this size. At four or five times the size, each site would be its own area with HQ as area 0, advertised as the summary route we already calculated in Part I |
 | **A separate VLAN for the database** | SRV-APP and SRV-DB share VLAN 20, so traffic between them is switched and never meets an ACL — which is why test A3 passes trivially. Its own VLAN would force that traffic through a router where it could be filtered |
+| **Per-department access policy** | The departments are separate broadcast domains and separate subnets, but routing between them is still allowed by default — the server ACL names whole sites, not departments. Making HR-ADMIN's records unreachable from an OPERATIONS counter PC is a few more lines, and it is *easy* precisely because of how the subnets were cut: each department is one clean wildcard. The addressing work is done; only the policy is outstanding |
 | **The teleworker VPN** | Designed, pool reserved and already permitted to the application, but not built. If built it will also need SMTP and POP3 permissions to the mail server, or remote staff would reach the app but not their email |
 | **Central authentication** | Named local accounts on twelve devices means twelve places to change a password. RADIUS or TACACS+ would centralise that and record which administrator ran which command |
 

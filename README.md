@@ -66,12 +66,13 @@ allowance, is in [`docs/01-addressing-plan.md`](docs/01-addressing-plan.md).
 ## How to open the project
 
 1. Install **Cisco Packet Tracer 9.0.1** or later.
-2. Open `pkt/phase-12-sa-lifetime.pkt` — **the finished network**, and the
+2. Open `pkt/phase-13-departments.pkt` — **the finished network**, and the
    one to open if you only open one. The earlier files are the build
    phases in order, each a working network at that stage:
-   `phase-11-email-final.pkt` is the state before the IPsec key lifetime
-   was raised, and `phase-10-hardening-final.pkt` the state before the
-   mail server was added.
+   `phase-12-sa-lifetime.pkt` is the state before the three department
+   VLANs were added, `phase-11-email-final.pkt` before the IPsec key
+   lifetime was raised, and `phase-10-hardening-final.pkt` before the
+   mail server.
 3. Devices require a login. The credentials are **lab-only** and are listed
    in [SECURITY.md](SECURITY.md) — please read that file before reusing
    anything from this repository.
@@ -169,14 +170,14 @@ Recorded honestly rather than designed around:
 ## The report
 
 The full write-up is [`docs/report/REPORT.md`](docs/report/REPORT.md) —
-about 11,700 words and 9 figures, in two parts. Part I is the subnetting
+about 15,900 words and 14 figures, in two parts. Part I is the subnetting
 work: how we read the brief, why `172.16.0.0/22`, and every calculation
 step. Part II continues into the network that was built from that plan —
 thirteen techniques explained one at a time, four walkthroughs of what
 actually happens when two machines talk to each other, the evidence for
 each requirement, and an honest account of what went wrong.
 
-A Word version (A4, 25 pages, figures embedded) is produced from the
+A Word version (A4, 31 pages, figures embedded) is produced from the
 Markdown with `docs/report/build-docx.py`, which needs only Python and
 LibreOffice:
 

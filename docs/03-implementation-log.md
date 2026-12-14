@@ -321,6 +321,22 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **`pt_backup_config` no longer has an `output_dir` parameter at all.**
+  An earlier trap here said it accepted one and silently ignored it; in
+  the current build the parameter is gone, so backups must be written to
+  disk by hand either way. Correcting the record rather than leaving a
+  note that is no longer true.
+- **Generating one device's config from its twin by substitution is a
+  trap, and verifying caught two real errors.** Producing HQ-CORE2 from
+  HQ-CORE1 looked safe — the two are symmetric. It was not. (1) The SVI
+  MAC addresses are **not** in the same order: CORE1 runs .8801/.8804/
+  .8805/.8802/.8803 for Vlan10/11/12/20/99 (creation order over the
+  project's life) while CORE2 runs .2101-.2105 in plain VLAN order.
+  (2) **`standby <n> priority 100` does not appear in the running-config
+  at all**, because 100 is the IOS default and IOS omits defaults — so
+  the generated file invented five lines that do not exist. Always diff a
+  generated config against `show running-config` on the real device.
+  (2026-12-14.)
 - **The web-browser tool cannot tell "no reply" from "the same page
   again", and reports BOTH as failure.** If the browser already holds the
   page being requested, the tool returns either *"still shows the page it

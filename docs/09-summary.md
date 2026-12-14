@@ -28,9 +28,19 @@ nothing in the design could ever collide with a real address.
 
 The main building blocks:
 
-- **VLANs** 10 users, 20 servers, 30 DMZ, 99 management, 999 unused native.
-  The same IDs at every site, because VLAN numbers are only locally
-  significant and reusing them makes every switch config read the same way.
+- **VLANs** 10 OPERATIONS, 11 HR-ADMIN, 12 IT (the three departments),
+  20 servers, 30 DMZ, 99 management, 999 unused native. The same IDs at
+  every site, because VLAN numbers are only locally significant and
+  reusing them makes every switch config read the same way. VLAN 99 is
+  the network's own management VLAN, **not** a department.
+- **Three departments per site**, added late in the project at a
+  reviewer's request. The subnetting result is the interesting part: HQ's
+  and Douala's departments subdivide their old user blocks **exactly**
+  (128 = 64+32+32 and 64 = 32+16+16), so every access-list line naming
+  those sites still covers all three without being touched. Bafoussam's
+  did not fit, so two of them were cut from the free space of its /25 —
+  which exists only because both branches were given a /25 for symmetry —
+  at the cost of two extra ACL lines per rule.
 - **HSRP** on all three HQ user-facing VLANs, so PCs point at a virtual
   gateway that survives a core switch failing.
 - **OSPF** single area 0 everywhere, carried between sites inside the
@@ -208,6 +218,13 @@ VLAN 20, so traffic between them is switched and never meets an ACL — which
 is why A3 passes trivially. Putting the database in its own VLAN would force
 that traffic through a router where it could be filtered, turning D-16's
 isolation from a convention into something enforced.
+
+**Per-department access policy.** The departments are separate broadcast
+domains and separate subnets, but routing between them is allowed by
+default: the server ACL names whole sites, not departments. Making HR
+records unreachable from a counter PC is a few more lines, and it is easy
+precisely because each department is one clean wildcard. The addressing
+work is done; only the policy is outstanding.
 
 **The teleworker VPN.** Designed on paper and reserved for (the
 172.16.0.160/28 pool exists and is already permitted in SERVERS-PROTECT),

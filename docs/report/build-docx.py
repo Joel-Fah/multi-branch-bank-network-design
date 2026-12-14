@@ -22,7 +22,7 @@ html = markdown.markdown(io.open(SRC, encoding="utf-8").read(),
     output_format="html5")
 
 # ---- images: resize, embed as data URIs, size via CSS ----
-MAX_W_CM, MAX_H_CM, MAX_PX = 14.0, 15.0, 1700
+MAX_W_CM, MAX_H_CM, MAX_PX = 13.0, 11.0, 1700
 before = after = 0
 sizes = []
 
