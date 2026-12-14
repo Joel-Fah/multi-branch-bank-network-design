@@ -301,13 +301,16 @@ of its machines instead of costing one department everything.
 across switches here, so BAF-SW1 is a single point of failure for the whole
 site; that is noted in section 7 and unchanged by this design.
 
-### Which ports the representative PCs actually occupy
+### Which ports the representative PCs occupy
 
-The tables above are the **full** build-out: every port a department would
-use if all 110 PCs were placed. Following D-24 we build only a few
-representative PCs per switch, and each one sits on the **first port of its
-department's block** so that the built network is a subset of the plan rather
-than an exception to it.
+**The whole plan above is configured on the switches**, not just the ports
+that happen to have a PC in them: every port in a department's range
+carries that department's VLAN, with the same access-port settings. A
+machine plugged into HQ-ACC1 Fa0/14 tomorrow is in HR-ADMIN without anyone
+touching the switch.
+
+Following D-24 we build only a few representative PCs, and each sits on the
+**first free port of its department's block**.
 
 | PC | Department | Switch | Port | Change |
 |---|---|---|---|---|

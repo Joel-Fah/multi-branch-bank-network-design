@@ -7,7 +7,7 @@
 
 # Part I — Addressing
 
-*Sections 1 to 8 are our subnetting report. They cover how we read the
+*Sections 1 to 9 are our subnetting report. They cover how we read the
 problem and how we divided the address space. Part II continues from the
 plan into the network we actually built.*
 
@@ -349,7 +349,7 @@ that against its pools. Get an SVI's address wrong and a PC is handed the
 wrong department's addressing, which looks like a DHCP fault and is
 actually an addressing one. Test D4 checks exactly this.
 
-## 6b. CIDR, borrowed bits and the number of networks
+## 7. CIDR, borrowed bits and the number of networks
 
 Section 2 said CIDR lets a mask end at any bit. This section is what that
 actually bought us, in numbers.
@@ -470,7 +470,7 @@ So the /22 is not generosity. It is the smallest block that holds three
 site blocks plus infrastructure on valid boundaries, and it leaves a
 fourth /24 spare as a consequence rather than as a luxury.
 
-## 7. Wildcard masks
+## 8. Wildcard masks
 
 Access lists don't use subnet masks; they use wildcard masks, which are
 the subnet mask turned inside out. In a wildcard, 0 means "this bit must
@@ -523,7 +523,7 @@ This was in the first draft of the department plan and was caught by
 checking the arithmetic before anything was configured. It is the clearest
 example in the project of why a wildcard is not simply "the range I meant".
 
-## 8. Verification and lessons learned
+## 9. Verification and lessons learned
 
 Before building anything we cross-checked every address against the plan:
 no overlaps, every IP inside its own subnet, and no network or broadcast
@@ -549,7 +549,7 @@ branch management masks, would have caused a real misconfiguration.
 
 # Part II — Design and implementation
 
-## 9. Methodology
+## 10. Methodology
 
 **Design first, then build.** Before touching Packet Tracer we wrote the
 addressing plan, the topology and cabling, the services plan and the
@@ -571,9 +571,9 @@ something, and decide afterwards that it is what you wanted. Twice, this
 is what showed us a test was not testing what we thought (sections 15, 16).
 
 **Documentation as we went.** We kept a build log written at the time
-rather than afterwards; most of section 16 comes from it.
+rather than afterwards; most of section 17 comes from it.
 
-## 10. Constraints and how we handled them
+## 11. Constraints and how we handled them
 
 The brief gave three sites and five requirements and little else, so we
 decided the switch counts, VLAN layout, routing protocol, service
@@ -589,16 +589,16 @@ Packet Tracer is a simulator, and some things simply do not exist in it:
 | **No banking application** | SRV-APP serves a web page standing in for it — the closest honest approximation |
 | **The securityk9 licence needs an interactive agreement** | Enabled by hand in the Packet Tracer interface on all four routers, then verified |
 | **`crypto key generate rsa modulus 2048` rejected as one line** | Only the interactive form works; 2048 bits then worked on all twelve devices |
-| **`keepalive` rejected on tunnel interfaces** | Tunnel failure detection falls to OSPF's dead timer — which is why it takes ~30–35 s (section 14.5) |
-| **No `clear crypto` command of any kind** | A stale IPsec association cannot be reset from the command line; the only recovery we found was a reload (section 16) |
+| **`keepalive` rejected on tunnel interfaces** | Tunnel failure detection falls to OSPF's dead timer — which is why it takes ~30–35 s (section 15) |
+| **No `clear crypto` command of any kind** | A stale IPsec association cannot be reset from the command line; the only recovery we found was a reload (section 17) |
 | **Spanning-tree state changes are not logged** | STP timing cannot be measured from logs, only HSRP and OSPF can |
-| **Servers have one network card** | No server can be dual-homed to both cores. Our own F2b test exposed what that costs (section 14.5) |
+| **Servers have one network card** | No server can be dual-homed to both cores. Our own F2b test exposed what that costs (section 15) |
 
 Two techniques we designed were **not built**: port security, and parking
 unused ports in an unused VLAN. They are specified in our security plan
-and listed in section 17 as not done, rather than quietly dropped.
+and listed in section 18 as not done, rather than quietly dropped.
 
-## 11. Design overview
+## 12. Design overview
 
 ![Final topology](../../screenshots/01-topology-final.png)
 
@@ -683,25 +683,25 @@ accepted this because the DMZ holds one server and a second switch would
 add spanning-tree complexity to protect it. In a bank whose website took
 transactions, that trade would go the other way.
 
-## 12. The techniques
+## 13. The techniques
 
 | # | Technique | What it does | Why / which requirement | Where | Evidence |
 |---|---|---|---|---|---|
-| 12.1 | VLANs and 802.1Q trunks | Splits one switch into separate logical switches; trunks carry many VLANs on one link | Separates users, servers and management | Every switch; VLANs 10, 20, 30, 99, 999 | W1 |
-| 12.2 | Inter-VLAN routing | Moves traffic between VLANs | Users in VLAN 10 must reach servers in VLAN 20 | SVIs on the cores; router-on-a-stick at branches | R1, §13 |
-| 12.3 | DHCP and relay | Hands PCs address, mask, gateway, DNS | *Automatic IP addressing* | SRV-NET for HQ via relay; router pools at branches | D1–D3 |
-| 12.4 | DNS (split-horizon) | Turns names into addresses | Staff type names, not addresses | SRV-NET, zone `bank.internal` | S2 |
-| 12.5 | Spanning Tree (PVST+) | Blocks ports to break loops, unblocks on failure | Dual uplinks create physical loops | Every switch; HQ-CORE1 root | H5, F2b |
-| 12.6 | HSRP | Two routers share one virtual gateway address | *Redundancy at HQ* | Cores for VLAN 10/20/99; edge routers for DMZ | F2b, H6, H7 |
-| 12.7 | OSPF | Routers learn each other's networks and reroute automatically | Redundancy needs automatic rerouting | All six routing devices, single area 0 | R1, V4 |
-| 12.8 | GRE tunnels | Wraps a packet in another so private addresses cross the internet | The internet cannot carry 172.16 addresses or OSPF | Four tunnels, each branch to each HQ router | R1 |
-| 12.9 | IPsec | Encrypts and authenticates the tunnel packets | *Secure communication between sites* | All four tunnels, on each router's outside interface | V3b, Figs 2–3 |
-| 12.10 | NAT / PAT and port forwarding | Private addresses share one public one; publishes the website | Internet access out; website reachable in | All four edge routers | N1–N3 |
-| 12.11 | Access control lists | Permit and deny rules, first match wins | Limits who reaches which server and service | Cores (servers), edge routers (DMZ, management) | A1–A7 |
-| 12.12 | SSH | Encrypted remote login, restricted by source address | *Secure remote connectivity* | All twelve managed devices | A5, A6 |
-| 12.13 | NTP and Syslog | Synchronised clocks and central logging | Timestamps that can be compared across devices | All twelve devices → SRV-NET | S4 |
+| 13.1 | VLANs and 802.1Q trunks | Splits one switch into separate logical switches; trunks carry many VLANs on one link | Separates users, servers and management | Every switch; VLANs 10, 20, 30, 99, 999 | W1 |
+| 13.3 | Inter-VLAN routing | Moves traffic between VLANs | Users in VLAN 10 must reach servers in VLAN 20 | SVIs on the cores; router-on-a-stick at branches | R1, §13 |
+| 13.4 | DHCP and relay | Hands PCs address, mask, gateway, DNS | *Automatic IP addressing* | SRV-NET for HQ via relay; router pools at branches | D1–D3 |
+| 13.5 | DNS (split-horizon) | Turns names into addresses | Staff type names, not addresses | SRV-NET, zone `bank.internal` | S2 |
+| 13.6 | Spanning Tree (PVST+) | Blocks ports to break loops, unblocks on failure | Dual uplinks create physical loops | Every switch; HQ-CORE1 root | H5, F2b |
+| 13.7 | HSRP | Two routers share one virtual gateway address | *Redundancy at HQ* | Cores for VLAN 10/20/99; edge routers for DMZ | F2b, H6, H7 |
+| 13.8 | OSPF | Routers learn each other's networks and reroute automatically | Redundancy needs automatic rerouting | All six routing devices, single area 0 | R1, V4 |
+| 13.9 | GRE tunnels | Wraps a packet in another so private addresses cross the internet | The internet cannot carry 172.16 addresses or OSPF | Four tunnels, each branch to each HQ router | R1 |
+| 13.10 | IPsec | Encrypts and authenticates the tunnel packets | *Secure communication between sites* | All four tunnels, on each router's outside interface | V3b, Figs 2–3 |
+| 13.11 | NAT / PAT and port forwarding | Private addresses share one public one; publishes the website | Internet access out; website reachable in | All four edge routers | N1–N3 |
+| 13.12 | Access control lists | Permit and deny rules, first match wins | Limits who reaches which server and service | Cores (servers), edge routers (DMZ, management) | A1–A7 |
+| 13.13 | SSH | Encrypted remote login, restricted by source address | *Secure remote connectivity* | All twelve managed devices | A5, A6 |
+| 13.14 | NTP and Syslog | Synchronised clocks and central logging | Timestamps that can be compared across devices | All twelve devices → SRV-NET | S4 |
 
-### 12.1 VLANs and trunks
+### 13.1 VLANs and trunks
 
 A VLAN splits one physical switch into several logical ones; devices in
 different VLANs cannot talk without a router even on the same switch. We
@@ -747,7 +747,7 @@ VLANs and its uplink trunk carries all of them tagged, so two PCs side by
 side can be in different departments and unable to reach each other
 without passing a router.
 
-### 12.1b How 802.1Q actually tags a frame
+### 13.2 How 802.1Q actually tags a frame
 
 This is the mechanism underneath everything above, and it is worth seeing
 in the bytes rather than taking on trust.
@@ -809,7 +809,7 @@ destination MAC in the left capture: it is **DLA-R1**, not DLA-PC01. The
 PC is sending to its gateway, because it can see from its own mask that
 172.16.1.6 is not on its subnet.
 
-### 12.2 Inter-VLAN routing
+### 13.3 Inter-VLAN routing
 
 At HQ the 3560s are multilayer switches, so each VLAN gets a Switched
 Virtual Interface with an address and `ip routing` is enabled. At the
@@ -881,7 +881,7 @@ Seeing `.65` here would have meant something unexpected was happening. It
 is a small thing that makes the difference between knowing HSRP works and
 knowing *how* it works.
 
-### 12.3 DHCP and DHCP relay
+### 13.4 DHCP and DHCP relay
 
 DHCP gives a PC its address, mask, gateway and DNS server automatically in
 four messages — Discover, Offer, Request, Acknowledge. A Discover is a
@@ -898,7 +898,7 @@ tunnel even though addressing does not. The gateway handed to HQ PCs is
 one — which is the entire point of the virtual address, and what test D1
 checks.
 
-### 12.4 DNS
+### 13.5 DNS
 
 SRV-NET serves the zone `bank.internal` with five records: `app` →
 172.16.0.132, `db` → .133, `ns` → .134, `mail` → .135 and `www` →
@@ -913,7 +913,7 @@ different answers because they ask different servers: **split-horizon
 DNS**. Test S2 confirms `nslookup www.bank.internal` returns 172.16.0.180
 from both an HQ and a branch PC.
 
-### 12.5 Spanning Tree
+### 13.6 Spanning Tree
 
 Switches exchange BPDUs and elect a root bridge — the lowest priority
 value — then each switch picks its best path to the root and blocks the
@@ -930,7 +930,7 @@ Rapid PVST+ and the inter-core links would not converge. Switching every
 switch to classic PVST+ fixed it, at the cost of slower recovery — classic
 STP waits 15 s listening and 15 s learning before a blocked port forwards.
 
-### 12.6 HSRP
+### 13.7 HSRP
 
 Two routers share one virtual IP address; one is active and answers for
 it, the other waits and takes over the same address if the active one
@@ -962,22 +962,22 @@ bare `track` decrements by 10, and 110 − 10 = 100 would tie; IOS breaks
 ties by the higher IP address, which the wrong switch holds. With 105 the
 decrement to 95 is decisive.
 
-### 12.7 OSPF
+### 13.8 OSPF
 
 Routers tell each other which networks they can reach and each builds a
 map. Static routes would work but would need editing on several devices
 whenever anything changed and, more importantly, would not react when a
 link failed — which is exactly what the redundancy requirement needs. We
 run a single area 0 on all six routing devices. The `network` statement
-takes a **wildcard** mask, the same inside-out mask from Part I section 7.
+takes a **wildcard** mask, the same inside-out mask from Part I section 8.
 `passive-interface` stops OSPF sending hellos on interfaces with no router
 on the other end, such as user VLANs and the ISP links; sending routing
 messages to users would be noise at best and an information leak at worst.
 One area is right at this size — with three sites and about twenty routing
-devices the recalculation cost is trivial — and section 17 says when we
+devices the recalculation cost is trivial — and section 18 says when we
 would split it.
 
-### 12.8 GRE tunnels
+### 13.9 GRE tunnels
 
 GRE wraps a packet inside another, creating a virtual point-to-point link
 between two routers across a network in between. Our sites are joined by
@@ -999,7 +999,7 @@ added IPsec**, and it is in the report precisely to show what GRE does
 Anyone watching the provider's network could read our internal addressing
 and our routing. GRE solves *carriage*, not *secrecy*.
 
-### 12.9 IPsec
+### 13.10 IPsec
 
 IPsec encrypts and authenticates IP packets, negotiating in two phases:
 phase 1 builds a secure management channel between the two routers, phase
@@ -1057,7 +1057,7 @@ is the receiving half; the sending half is its mirror, whose log reads
 `The traffic is interesting traffic and needs to be encrypted`, then `ESP
 encrypts the received packet`.
 
-### 12.10 NAT and port forwarding
+### 13.11 NAT and port forwarding
 
 NAT rewrites addresses as packets cross between the private network and
 the internet; PAT is the form where many private addresses share one
@@ -1066,7 +1066,7 @@ routed on the internet, but staff still need access and the bank's website
 must be reachable from outside. All four edge routers run PAT outbound
 (`ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0
 overload`, where the standard list matches 172.16.0.0 0.0.3.255 — the /22
-wildcard from Part I section 7, the whole bank). Inbound, the website is
+wildcard from Part I section 8, the whole bank). Inbound, the website is
 published by **port forwarding** rather than a one-to-one translation, so
 only ports 80 and 443 are exposed: if SRV-WEB ever ran another service it
 would still be unreachable from outside, because no translation exists for
@@ -1074,7 +1074,7 @@ it. Smallest possible opening. HQ-R1's translation table shows both kinds
 at once — a staff PC mapped by PAT, and a live visit to the website mapped
 by the static rule.
 
-### 12.11 Access control lists
+### 13.12 Access control lists
 
 An ACL is an ordered list of permit and deny rules; the router reads it
 top to bottom, acts on the first match, and applies an invisible "deny
@@ -1105,7 +1105,7 @@ entire bank, while still looking plausible. We use hit counters as
 evidence rather than "it seems to work": each rule is shown carrying its
 own traffic.
 
-### 12.12 SSH and management access
+### 13.13 SSH and management access
 
 SSH is an encrypted remote login; Telnet, the older alternative, sends
 everything including passwords in clear text. All twelve devices we
@@ -1116,7 +1116,7 @@ access class is defence in depth: even a stolen password is useless from
 the wrong subnet, because the connection is refused **before** any
 password is requested.
 
-### 12.13 NTP and Syslog
+### 13.14 NTP and Syslog
 
 NTP keeps clocks synchronised and Syslog sends log messages to a central
 collector; all twelve devices point at SRV-NET for both, with `service
@@ -1124,11 +1124,11 @@ timestamps log datetime msec` so every line carries a comparable time.
 This is not housekeeping: without it, reconstructing an incident means
 lining up logs from several devices that each have their own idea of the
 time, and a sequence cannot be established. It is also what made the
-failover measurements in section 14.5 possible, since those compare
+failover measurements in section 15 possible, since those compare
 timestamps across devices. Logs need to survive a reboot and to live
 somewhere an attacker who gets into a switch cannot erase them.
 
-## 13. How two PCs communicate
+## 14. How two PCs communicate
 
 **(a) Two HQ PCs in the same VLAN.** HQ-PC01 applies its mask to both
 addresses, finds the destination inside 172.16.0.0/25, and sends the frame
@@ -1139,7 +1139,7 @@ blocking, so the broadcast did not loop back through HQ-CORE2. Note what
 is *not* used: no routing, no gateway, no ACL. This is why test A3
 (SRV-APP reaching SRV-DB) passes trivially — they share VLAN 20, so their
 traffic never meets the ACL meant to protect the database. That is a real
-weakness, and section 17 says how we would fix it.
+weakness, and section 18 says how we would fix it.
 
 **(b) An HQ PC opens the banking application.** DHCP has given the PC its
 address, its DNS server and its gateway 172.16.0.1; DNS resolves
@@ -1214,7 +1214,7 @@ and from a different site; the two PCs never exchange a packet. The
 received timestamp is also quiet evidence that the NTP work took — a real
 synchronised time, not the default the devices boot with.
 
-## 14. Meeting the requirements
+## 15. Meeting the requirements
 
 | Requirement | How it is met | Evidence |
 |---|---|---|
@@ -1339,7 +1339,7 @@ the way out.
 **before IPsec was applied**, and every layer is readable — outer header,
 GRE header, inner addresses and the routing protocol inside. Put Figure 5
 and Figure 10 side by side and the difference is the whole of section
-12.9. GRE solved carriage; only IPsec solved secrecy.
+13.10. GRE solved carriage; only IPsec solved secrecy.
 
 ### Redundancy at HQ
 
@@ -1391,7 +1391,7 @@ on real equipment: on real classic-PVST+ switches this failover should
 cost **30 seconds or more**, dominated by spanning-tree forward delay
 rather than by HSRP. The protocol that genuinely converges in a few
 seconds is **Rapid PVST+** — which is exactly the thing that would not
-converge in our build (section 16), forcing us back to the classic
+converge in our build (section 17), forcing us back to the classic
 version. The uncomfortable summary is that the simulator gave us the
 number Rapid PVST+ would have earned, using a protocol that should not
 have produced it.
@@ -1463,7 +1463,7 @@ the rule being selective rather than the link being broken. **The address
 in the refusal is the interesting part**: the replies come from
 **172.16.2.6**, HQ-CORE2's routed link, not HQ-CORE1's. On this run the
 traffic reached HQ through the standby core, and it was **HQ-CORE2's copy
-of SERVERS-PROTECT** that dropped it — the fix from section 16 working,
+of SERVERS-PROTECT** that dropped it — the fix from section 17 working,
 since with the ACL on one core only a failover would have removed the
 protection silently.
 
@@ -1478,7 +1478,7 @@ switch failing and will never know which core answers for it. The request
 also crossed a router to get here, via `ip helper-address`, since the
 server is in VLAN 20 and the PC in VLAN 10.
 
-## 15. Testing
+## 16. Testing
 
 Three rules shaped our testing. **Write the expected result first** —
 before running a test we wrote down what should happen, which is what
@@ -1514,10 +1514,10 @@ device is accepted at the TCP level and then dropped, which looked
 identical *before* hardening when no password was set; only the **pair**
 of results, Telnet dropped and SSH succeeding, shows the setting is doing
 the work. *Lost-ping counts:* these are lower bounds, for the reason in
-section 14; where we quote a duration, the log timestamp is the figure we
+section 15; where we quote a duration, the log timestamp is the figure we
 trust.
 
-## 16. Problems encountered
+## 17. Problems encountered
 
 The four most instructive. The rest, with the full diagnosis of each, are
 in `docs/03-implementation-log.md`.
@@ -1587,7 +1587,7 @@ throughout, because it only ever used line 0. *Lesson, and it is the one
 we would underline: testing proves a control works where you tested it;
 only reading the configuration proves it is complete.*
 
-## 17. Limitations and future improvements
+## 18. Limitations and future improvements
 
 | Improvement | Why |
 |---|---|
@@ -1601,7 +1601,7 @@ only reading the configuration proves it is complete.*
 | **The teleworker VPN** | Designed, pool reserved and already permitted to the application, but not built. If built it will also need SMTP and POP3 permissions to the mail server, or remote staff would reach the app but not their email |
 | **Central authentication** | Named local accounts on twelve devices means twelve places to change a password. RADIUS or TACACS+ would centralise that and record which administrator ran which command |
 
-## 18. Key takeaways
+## 19. Key takeaways
 
 **Subnetting is not a separate exercise.** The same numbers we calculated
 in Part I came back as wildcard masks in every access list and as DHCP

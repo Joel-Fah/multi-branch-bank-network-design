@@ -1156,9 +1156,38 @@ addresses, not for 60. The addressing has to be correct for the real bank, not
 for the drawing. Reducing the icons is a simplification of the *diagram* only,
 and it changes no mask, no pool and no ACL.
 
-**Stated plainly for the report:** the Packet Tracer file shows 12 user PCs;
+**Stated plainly for the report:** the Packet Tracer file shows 13 user PCs;
 the design supports 110 and has headroom beyond that. Those are two different
 numbers and both are deliberate.
+
+### Amendment, 2026-12-14 — the switches carry the full port plan
+
+After D-30 split each site into three departments, this decision needed a
+boundary drawn more carefully than "fewer icons".
+
+What is reduced is the **number of PCs**, nothing else. Every access port
+in a department's range is configured on the switch with that department's
+VLAN and the same access-port settings (`switchport mode access`, the
+access VLAN, `spanning-tree portfast`, `spanning-tree bpduguard enable`),
+whether or not a PC is plugged into it. HQ-ACC1 Fa0/11–15 are HR-ADMIN
+ports and Fa0/16–20 are IT ports on the device, not merely on paper.
+
+We did it the other way first, configuring only the ports that had a
+machine in them, and the configuration backups had to carry a caveat
+explaining that the device and `docs/05` disagreed. That caveat was the
+signal the shortcut was wrong: a port plan that the switch does not
+implement is a document, not a configuration, and the next person to plug
+a machine into Fa0/14 would have put an HR computer into OPERATIONS
+without any warning.
+
+The count also changed: **13 user PCs, not 12** — BAF-PC03 was added so
+Bafoussam has one machine in each of its three departments.
+
+The one asymmetry worth noting is that HQ-ACC3 has an OPERATIONS PC and an
+HR-ADMIN PC but no IT PC, because three representative machines across
+three switches cannot cover three departments twice over. The IT ports
+there are configured and empty, which is exactly the normal state of a
+real switch.
 
 ---
 
