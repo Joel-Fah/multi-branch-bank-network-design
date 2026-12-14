@@ -321,6 +321,22 @@ to bite, kept at the top so they are easy to find during a build.
   then `add 12` as two separate commands works and the result is
   identical. (Real IOS accepts the list, so this is a simulator limit.)
   (Found 2026-12-13.)
+- **The web-browser tool cannot tell "no reply" from "the same page
+  again", and reports BOTH as failure.** If the browser already holds the
+  page being requested, the tool returns either *"still shows the page it
+  had before"* **or** *"no answer within 10s"* — we have seen both for a
+  path that was working. Neither message proves a network fault. Twice in
+  one day this nearly produced a false bug report: once during H8 (a
+  working VLAN 11/12 looked unable to reach SRV-APP) and once for N1,
+  where it triggered a seven-step elimination hunt before a manual GUI
+  test showed the page loading normally.
+  **How to get a trustworthy answer:** prime the browser with a
+  *different* URL first, one that serves different bytes (we use
+  `www.bank.internal`, which returns PT's default page rather than the
+  application page), or run the browse by hand in the PT interface. In
+  the GUI, `http://198.51.100.1` is a useful primer from outside — ISP-A
+  runs no web server, so it returns a connection reset and clears the
+  held page. (2026-12-13/14.)
 - **A shut access port keeps its VLAN membership, and `show vlan brief`
   still lists it.** After parking the six freed ports, each still
   appears under VLAN 10 in `show vlan brief` — that view shows

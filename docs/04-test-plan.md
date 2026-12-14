@@ -368,12 +368,26 @@ in docs/09. Results are filled in afterwards in the same row.
 | **A10** | The new Bafoussam ACL lines work | BAF-PC02 (HR) and BAF-PC03 (IT) load `http://app.bank.internal`; the `172.16.1.168 0.0.0.7` and `172.16.1.176 0.0.0.7` permits increment on whichever core the traffic reaches. Without these lines the old `172.16.1.128 0.0.0.31` would not have covered them | **PASS.** Both loaded the page, and on HQ-CORE2 `172.16.1.168 0.0.0.7 ... eq www` reached **4 matches** and `172.16.1.176 0.0.0.7 ... eq www` **3 matches** — the new lines carrying their own traffic | ✅ |
 | **A11** | The new departments are still filtered | BAF-PC02 and BAF-PC03 ping 172.16.0.132 → **blocked**. The permits are TCP 80/443 only, so ICMP falls to the final deny exactly as it does for every other user subnet | **PASS.** BAF-PC03 → 172.16.0.132: 100% loss, refused by **both** 172.16.2.2 (CORE1) and 172.16.2.6 (CORE2), and `deny ip any any` incremented. Browser works, ping does not — the rule is selective, not the link broken | ✅ |
 | **N4** | Internet from the new departments | BAF-PC03 and DLA-PC04 ping 198.51.100.10 successfully, and `show ip nat translations` on BAF-R1 / DLA-R1 shows their private addresses mapped to the router's public address. This is the test that catches a missing `ip nat inside` on a new sub-interface | **PASS.** Both reached 198.51.100.10. BAF-R1 shows `172.16.1.178 → 203.0.113.14`, DLA-R1 `172.16.1.50 → 203.0.113.10` | ✅ |
-| **R3** | Regression | S2, S5, A1, A5, N1 all still pass, and all four tunnel adjacencies still FULL | **PARTIAL.** S2 passes (DLA-PC01 → www.bank.internal → 172.16.0.180). S5 sent and collected. A1/A11 pass. **N1 FAILS in this run** — see below | ⚠ |
+| **R3** | Regression | S2, S5, A1, A5, N1 all still pass, and all four tunnel adjacencies still FULL | **PARTIAL.** S2 passes (DLA-PC01 → www.bank.internal → 172.16.0.180). S5 sent and collected. A1/A11 pass. **N1 passes** (manual GUI test — see below). All four tunnel adjacencies FULL | ✅ |
 
-### ⚠ N1 is failing: the public website does not answer from outside
+### N1 passes — and the hunt for a fault that was not there
 
-`http://203.0.113.2` from INTERNET-PC returns nothing within 10 s, on four
-separate attempts. What we checked, and what each rules out:
+**Result: PASS**, confirmed by hand in the Packet Tracer interface.
+INTERNET-PC first loaded `http://198.51.100.1`, which returns a connection
+reset because ISP-A runs no web server — used deliberately to clear the
+browser's held page — and then `http://203.0.113.2`, which loaded the
+default Packet Tracer page as designed.
+
+**The automated attempts were the tool artefact again, not a network
+fault.** INTERNET-PC had loaded 203.0.113.2 earlier in the project (it is
+figure 6 in the report), so its browser already held that exact page.
+
+The elimination table below was built while chasing this, and it is kept
+because every line of it is true and useful: it is a record of a working
+path being checked end to end. What it could not do was distinguish "no
+reply" from "a reply identical to what the browser already had".
+
+What we checked, and what each rules out:
 
 | Check | Result | Rules out |
 |---|---|---|
@@ -386,11 +400,9 @@ separate attempts. What we checked, and what each rules out:
 | Internal browse to 172.16.0.180 | HQ-PC02 loads it | SRV-WEB not serving at all |
 | `ping 172.16.0.180` from INTERNET-PC | Unreachable | Nothing — that is N2 behaving correctly |
 
-The request reaches the server and the reply is permitted, but no page
-returns. **We have not found the cause and do not claim one.** Nothing in
-the department work touches the DMZ, NAT or the edge routers, so no causal
-link is claimed — but it cannot be ruled out either, and the last confirmed
-pass of N1 predates this stage.
+Every one of those checks says the path is healthy — and it was. The
+table was pointing at a working network the whole time; we were reading a
+tool's output as a measurement when it was not one.
 
 ### ⚠ A reporting trap that nearly cost us a false failure
 
@@ -403,6 +415,21 @@ a **different** URL in between (`www.bank.internal`, which serves different
 bytes) disambiguates it; after that both PCs loaded the application
 normally, including during the failover.
 
-The other message, *"no answer within 10s"*, does mean no page arrived. The
-two are easy to confuse and mean opposite things.
+⚠ **Correction (2026-12-14).** We first wrote that the other message,
+*"no answer within 10s"*, does reliably mean no page arrived. **That is
+wrong.** The tool reports *that* message too when the browser already holds
+the page — which is exactly what happened with INTERNET-PC and N1, and it
+sent us through a seven-step elimination hunt for a fault that did not
+exist.
+
+**Neither message proves a network fault.** The only reliable ways to tell
+are to prime the browser with a **different** page first (one that serves
+different bytes), or to run the test by hand in the Packet Tracer
+interface. We have used both: `www.bank.internal` as the priming page for
+the internal tests, and a manual GUI test for N1.
+
+The general lesson is the one this project keeps relearning in new
+costumes: **a tool's failure message is evidence about the tool as well as
+about the network.** Before believing a negative result, check that the
+instrument can tell a negative from a repeat.
 
