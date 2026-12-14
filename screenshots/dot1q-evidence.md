@@ -166,3 +166,73 @@ rather than a sub-interface on a router. **Hop 1 is 172.16.0.66, not
 address — but a router replies from the **real address of the interface it
 used**. The virtual address is what clients *address*; it is not what
 answers. Seeing `.65` here would have meant something unexpected.
+
+---
+
+## 6. The frame-level screenshots (15–19)
+
+All from `pkt/phase-13-departments.pkt`, pinging **DLA-PC02** (HR-ADMIN,
+VLAN 11, 172.16.1.34) → **DLA-PC01** (OPERATIONS, VLAN 10, 172.16.1.6).
+Both PCs hang off **DLA-SW1**; the routing is done by DLA-R1 on the single
+`G0/1` trunk.
+
+⚠ **Packet Tracer does not label the VLAN "VLAN ID".** It shows the
+**TCI** field in hex — `TCI:0x000b` is VLAN 11 and `TCI:0x000a` is VLAN 10.
+The low 12 bits of the Tag Control Information field are the VLAN
+identifier; the other 4 are priority and the drop-eligible bit, which are
+zero here.
+
+| # | File | Device / point | What it shows |
+|---|---|---|---|
+| 15 | `15-access-port-untagged.png` | DLA-SW1, inbound from the access port | **Ethernet II**, no tag at all |
+| 16 | `16-trunk-tagged-vlan11.png` | DLA-R1, inbound from the trunk | **Ethernet 802.1q**, TPID `0x8100`, **TCI `0x000b`** |
+| 17 | `17-trunk-tagged-vlan10.png` | DLA-SW1, inbound from DLA-R1 | The routed request coming back **down** the same cable, **TCI `0x000a`** |
+| 17b | `17b-trunk-reply-tagged-vlan11.png` | DLA-SW1, inbound from DLA-R1 | The echo **reply**, **TCI `0x000b`** |
+| 18 | `18-tracert-dla-pc02-to-pc01.png` | DLA-PC02 command prompt | hop 1 = `172.16.1.33` |
+| 19 | `19-tracert-hq-pc02-to-pc01.png` | HQ-PC02 command prompt | hop 1 = `172.16.0.66` |
+
+### 15 and 16 are the same packet; 17 and 17b are not
+
+**15 and 16 are one frame at two points**, and the IP header proves it:
+both carry **ID `0x0007`** and ICMP **sequence 2**. Between the access port
+and the trunk the switch has added the tag and nothing else — same
+addresses, same TTL 255, same payload.
+
+**17 and 17b come from a later run of the same ping** (IP ID `0x001a`,
+ICMP sequence 21). We say so rather than presenting all four as one
+journey, because they are not: stepping a single PDU all the way through
+and capturing every point cleanly was not what happened, and claiming
+otherwise would be the kind of tidy story that is not quite true.
+
+It costs nothing, because what 17 demonstrates does not depend on being
+the same packet as 16 — it is about what a *router* does to *any* packet
+it routes.
+
+### What 16 → 17 shows: the work a router actually does
+
+Put the two side by side. The IP addresses are identical — `172.16.1.34 →
+172.16.1.6` in both. Everything around them changed:
+
+| Field | 16 (up the trunk) | 17 (back down) | Why |
+|---|---|---|---|
+| VLAN tag | TCI `0x000b` (11) | TCI `0x000a` (10) | The destination is in VLAN 10 |
+| TTL | 255 | **254** | A router decrements it. This is the single clearest sign a packet was *routed* and not merely switched |
+| Source MAC | DLA-PC02 | **DLA-R1** (`...A102`) | The router is the new sender on this hop |
+| Dest MAC | DLA-R1 (`...A102`) | **DLA-PC01** (`0001.C7B4.B077`) | Resolved by ARP in VLAN 10 |
+| Source/dest IP | .34 → .6 | .34 → .6 | **Unchanged** — routing does not rewrite addresses; that is what NAT does |
+
+That table is the whole difference between switching and routing in one
+exchange. Layer 2 is rewritten hop by hop; layer 3 is carried end to end.
+
+### What 17 and 17b show together
+
+Both are captured on **the same cable** — DLA-R1 `G0/1` ↔ DLA-SW1 `Gi0/1`
+— in the same exchange, and they carry **different tags**: `0x000a` for the
+request heading to DLA-PC01 in VLAN 10, `0x000b` for the reply heading back
+to DLA-PC02 in VLAN 11.
+
+The tag is not a property of the cable, or of the direction. It is decided
+by **which VLAN the frame is being delivered into**. One physical link,
+four VLANs, each frame labelled with where it is going — that is
+router-on-a-stick, and this pair is the clearest single picture of it in
+the project.
